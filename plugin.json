@@ -1,0 +1,21 @@
+{
+  "name": "office-viewer",
+  "displayName": "Office Viewer",
+  "version": "1.2.0",
+  "description": "Preview Word (.docx/.doc), Excel (.xlsx/.xls/.csv), and PowerPoint (.pptx/.ppt) files directly in the Antigravity side pane with auto-preview rules, version quick-switch tabs, live auto-follow, and conversation document scoping.",
+  "author": {
+    "name": "cyth01",
+    "url": "https://github.com/cyth01"
+  },
+  "homepage": "https://github.com/cyth01/antigravity-office-viewer-plugin",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cyth01/antigravity-office-viewer-plugin"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "帮我在侧边栏打开 Office Viewer 浏览本地文档",
+    "在侧边栏预览一份 Word 文档或 Excel 表格",
+    "打开一份 PPT 演示文稿在侧边栏快速浏览"
+  ]
+}

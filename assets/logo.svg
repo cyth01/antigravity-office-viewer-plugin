@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <rect x="14" y="14" width="100" height="100" rx="22" fill="#1E293B"/>
+  <rect x="14" y="14" width="100" height="100" rx="22" stroke="#475569" stroke-width="2.5"/>
+  <!-- Document base -->
+  <path d="M36 30h38l20 20v48a6 6 0 0 1-6 6H36a6 6 0 0 1-6-6V36a6 6 0 0 1 6-6z" fill="#F8FAFC"/>
+  <path d="M74 30v14a6 6 0 0 0 6 6h14L74 30z" fill="#CBD5E1"/>
+  <!-- Three Office color bars: Word blue, Excel green, PPT coral -->
+  <rect x="40" y="54" width="44" height="10" rx="3.5" fill="#2B579A"/>
+  <rect x="40" y="70" width="44" height="10" rx="3.5" fill="#217346"/>
+  <rect x="40" y="86" width="32" height="10" rx="3.5" fill="#D24726"/>
+  <!-- Subtle labels -->
+  <circle cx="46" cy="59" r="2.2" fill="#FFFFFF"/>
+  <circle cx="46" cy="75" r="2.2" fill="#FFFFFF"/>
+  <circle cx="46" cy="91" r="2.2" fill="#FFFFFF"/>
+</svg>

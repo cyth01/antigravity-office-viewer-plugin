@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Office Viewer</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div id="root" class="app-shell">
+    <!-- Top toolbar -->
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <button id="btn-drawer" class="icon-btn" title="切换文件浏览器 (📁)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <div id="file-pill" class="file-pill hidden">
+          <span id="file-badge" class="type-badge">W</span>
+          <span id="file-name" class="file-name" title=""></span>
+          <span id="file-meta" class="file-meta"></span>
+        </div>
+        <div id="brand-title" class="brand-title">
+          <span class="brand-dots">
+            <i class="dot-word"></i><i class="dot-excel"></i><i class="dot-ppt"></i>
+          </span>
+          <span>Office Viewer</span>
+        </div>
+      </div>
+
+      <div class="toolbar-controls" id="viewer-controls">
+        <!-- Word controls -->
+        <div id="word-controls" class="control-group hidden">
+          <div class="segmented">
+            <button id="btn-word-layout" class="seg-btn active" title="尽量还原 Word 原版排版">原版排版</button>
+            <button id="btn-word-reader" class="seg-btn" title="清爽阅读模式，自动适配主题">清爽阅读</button>
+          </div>
+          <div class="zoom-group">
+            <button id="btn-word-zoom-out" class="icon-btn sm" title="缩小">−</button>
+            <button id="btn-word-zoom-fit" class="text-btn sm" title="自适应宽度">100%</button>
+            <button id="btn-word-zoom-in" class="icon-btn sm" title="放大">+</button>
+          </div>
+        </div>
+
+        <!-- Excel controls -->
+        <div id="excel-controls" class="control-group hidden">
+          <input id="excel-search" class="search-input" type="search" placeholder="筛选行内容..." />
+          <span id="excel-stats" class="meta-chip"></span>
+        </div>
+
+        <!-- PPT controls -->
+        <div id="ppt-controls" class="control-group hidden">
+          <div class="segmented">
+            <button id="btn-ppt-list" class="seg-btn active" title="像 PDF 一样连续滚动浏览所有幻灯片">连续滚动</button>
+            <button id="btn-ppt-slide" class="seg-btn" title="单页切换浏览 (支持 ← / → 键)">单页翻页</button>
+          </div>
+          <div id="ppt-pager" class="zoom-group hidden">
+            <button id="btn-ppt-prev" class="icon-btn sm" title="上一页 (←)">‹</button>
+            <span id="ppt-page-label" class="page-label">1 / 1</span>
+            <button id="btn-ppt-next" class="icon-btn sm" title="下一页 (→)">›</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <button id="btn-auto-follow" class="toggle-pill active" title="开启后：当前文档被修改或同目录生成新版 Office 文件时自动刷新切换">
+          <span class="live-dot"></span><span>自动跟随</span>
+        </button>
+        <button id="btn-pick-file" class="action-btn" title="选择本地 Word / Excel / PPT 文件">打开文件</button>
+        <button id="btn-refresh" class="icon-btn hidden" title="重新加载当前文件">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+        <button id="btn-attach-ai" class="icon-btn hidden" title="将当前文件附加到下一条对话">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <button id="btn-close-current" class="icon-btn hidden" title="关闭当前预览文档">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+        <input id="native-file-input" type="file" accept=".docx,.xlsx,.xls,.csv,.pptx" class="hidden" />
+      </div>
+    </header>
+
+    <!-- Cross-conversation update notice (prevents background conv A hijacking conv B) -->
+    <div id="foreign-notice" class="foreign-notice hidden">
+      <span id="foreign-notice-text" class="foreign-notice-text"></span>
+      <div class="foreign-notice-actions">
+        <button id="btn-foreign-switch" class="sibling-act-btn" type="button">切换查看</button>
+        <button id="btn-foreign-dismiss" class="sibling-act-btn" type="button">忽略</button>
+      </div>
+    </div>
+
+    <!-- Sibling / Version quick-switch bar -->
+    <nav id="sibling-bar" class="sibling-bar hidden" aria-label="同目录文档快速切换">
+      <span class="sibling-label">同目录:</span>
+      <div id="sibling-tabs" class="sibling-tabs"></div>
+      <div class="sibling-actions">
+        <button id="btn-restore-tabs" class="sibling-act-btn hidden" title="恢复已关闭的同目录文档标签">恢复</button>
+        <button id="btn-close-others" class="sibling-act-btn hidden" title="关闭除当前文档外的其他标签">关其他</button>
+        <button id="btn-close-all" class="sibling-act-btn danger hidden" title="关闭全部文档标签">全关</button>
+      </div>
+    </nav>
+
+    <!-- Main body: collapsible file browser + document stage -->
+    <div class="workspace">
+      <!-- File browser drawer -->
+      <aside id="browser-drawer" class="drawer">
+        <div class="drawer-section">
+          <form id="path-form" class="path-bar">
+            <input id="path-input" type="text" placeholder="粘贴文件或文件夹路径，回车..." autocomplete="off" />
+            <button type="submit" class="go-btn" title="打开路径">打开</button>
+          </form>
+          <div id="quick-dirs" class="quick-dirs"></div>
+        </div>
+
+        <!-- Current conversation documents (expanded by default, newest on top) -->
+        <div id="conv-section" class="drawer-section">
+          <div id="conv-header" class="section-header collapsible-header" title="点击展开或折叠本对话文档">
+            <div class="collapsible-title">
+              <span id="conv-caret" class="caret">▾</span>
+              <span>本对话文档</span>
+              <span id="conv-doc-count" class="count-pill">0</span>
+            </div>
+            <button id="btn-refresh-conv" class="link-btn" type="button" title="刷新当前所选对话的文档列表">↻</button>
+          </div>
+          <div id="conv-body" class="conv-body">
+            <select id="conv-select" class="conv-select" title="切换查看不同对话的文档与默认目录"></select>
+            <div id="conv-doc-list" class="file-list conv-list"></div>
+          </div>
+        </div>
+
+        <!-- Recent files (collapsed by default) -->
+        <div id="recent-section" class="drawer-section hidden">
+          <div id="recent-header" class="section-header collapsible-header" title="点击展开或折叠最近查看">
+            <div class="collapsible-title">
+              <span id="recent-caret" class="caret">▸</span>
+              <span>最近查看</span>
+              <span id="recent-count" class="count-pill">0</span>
+            </div>
+            <button id="btn-clear-recent" class="link-btn" type="button">清空</button>
+          </div>
+          <div id="recent-list" class="file-list compact hidden"></div>
+        </div>
+
+        <div class="drawer-section drawer-dir-section">
+          <div class="section-header">
+            <div class="dir-header-left">
+              <button id="btn-dir-up" class="icon-btn xs" title="上级目录" disabled>↑</button>
+              <span id="current-dir-label" class="dir-path" title=""></span>
+            </div>
+            <span id="dir-count" class="count-badge"></span>
+          </div>
+          <div id="dir-list" class="file-list"></div>
+        </div>
+      </aside>
+
+      <!-- Preview stage -->
+      <main id="stage" class="stage">
+        <!-- Empty / Welcome state -->
+        <div id="empty-state" class="empty-state">
+          <div id="drop-zone" class="drop-zone">
+            <div class="drop-icons">
+              <span class="big-badge word">W</span>
+              <span class="big-badge excel">X</span>
+              <span class="big-badge ppt">P</span>
+            </div>
+            <h2>在侧边栏快速预览 Office 文档</h2>
+            <p class="empty-sub">支持 Word (<code>.docx</code>/<code>.doc</code>)、Excel (<code>.xlsx</code>/<code>.xls</code>/<code>.csv</code>)、PowerPoint (<code>.pptx</code>/<code>.ppt</code>)</p>
+            <div class="empty-actions">
+              <button id="btn-empty-pick" class="primary-btn">选择本地文件</button>
+              <button id="btn-empty-browse" class="secondary-btn">浏览本地文件夹</button>
+            </div>
+            <p class="empty-hint">也可以直接把文件拖拽到这里，或在对话里让我帮你打开指定文件</p>
+          </div>
+        </div>
+
+        <!-- Loading overlay -->
+        <div id="loading-state" class="status-overlay hidden">
+          <div class="spinner"></div>
+          <div id="loading-text" class="status-text">正在加载文档...</div>
+        </div>
+
+        <!-- Error banner -->
+        <div id="error-state" class="error-box hidden">
+          <div class="error-title">无法预览该文档</div>
+          <div id="error-message" class="error-message"></div>
+          <button id="btn-error-dismiss" class="secondary-btn">返回</button>
+        </div>
+
+        <!-- Word container -->
+        <div id="word-view" class="viewer-panel hidden">
+          <div id="word-layout-host" class="word-layout-host"></div>
+          <article id="word-reader-host" class="word-reader-host hidden"></article>
+        </div>
+
+        <!-- Excel container -->
+        <div id="excel-view" class="viewer-panel excel-panel hidden">
+          <div id="excel-grid-wrap" class="excel-grid-wrap"></div>
+          <div id="excel-more-bar" class="excel-more-bar hidden">
+            <span id="excel-more-info"></span>
+            <button id="btn-excel-more" class="secondary-btn sm">加载更多行</button>
+          </div>
+          <div id="excel-tabs" class="excel-tabs"></div>
+        </div>
+
+        <!-- PPT container -->
+        <div id="ppt-view" class="viewer-panel ppt-panel hidden">
+          <div id="ppt-stage-host" class="ppt-stage-host"></div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Global drag overlay -->
+    <div id="drag-overlay" class="drag-overlay hidden">
+      <div class="drag-card">松开即可预览 Word / Excel / PPT 文档</div>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
