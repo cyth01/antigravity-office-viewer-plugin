@@ -754,41 +754,50 @@ async function openLocalPickedFile(file) {
   }
 }
 
-async function openFromFileEntrypoint(fileEntry, localPath = '') {
+async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
   if (!fileEntry?.resourceUri) return;
-  if (state.lastFileEntrypointUri === fileEntry.resourceUri && state.currentFile) return;
-  state.lastFileEntrypointUri = fileEntry.resourceUri;
+  const uri = fileEntry.resourceUri;
+  const alreadyLoadedSame = state.lastFileEntrypointUri === uri && Boolean(state.currentFile);
 
-  // Prefer local path through our server when available (enables legacy .doc/.ppt conversion, >10 MiB, sibling tabs, live reload, reveal/external open)
-  if (localPath) {
-    els.pathInput.value = localPath;
-    await openServerFile(localPath);
+  // If already rendered via host readServerResource in ontoolinput, and ontoolresult now gives a verified local path,
+  // enrich metadata (reveal, external open, live reload) without re-rendering!
+  if (alreadyLoadedSame) {
+    if (verifiedLocalPath && !state.currentFile.filePath) {
+      state.currentFile.filePath = verifiedLocalPath;
+      updateHeaderForFile(state.currentFile);
+      renderSiblings();
+    }
     return;
   }
 
-  // Fallback: decode file:// URI if host passed it directly in ontoolinput
-  const inferredPath = extractOfficePathFromString(fileEntry.resourceUri);
-  if (inferredPath) {
-    try {
-      els.pathInput.value = inferredPath;
-      await openServerFile(inferredPath);
-      return;
-    } catch {
-      // Fall through to host readServerResource
-    }
+  state.lastFileEntrypointUri = uri;
+
+  // 1. If server already verified this local path exists on disk, load via app_load_file
+  //    (supports legacy .doc/.ppt conversion, >10 MiB files, sibling tabs, live auto-follow, reveal & external open)
+  if (verifiedLocalPath) {
+    els.pathInput.value = verifiedLocalPath;
+    await openServerFile(verifiedLocalPath);
+    return;
   }
 
-  // Standard MCP Apps file entrypoint read via host resource proxy
+  // 2. Standard MCP Apps file entrypoint read via host resource proxy (works for all host URIs!)
   const fileName = fileEntry.name || 'document';
   const category = getCategoryFromName(fileName);
-  const ext = '.' + fileName.split('.').pop().toLowerCase();
+  const ext = fileName.includes('.') ? '.' + fileName.split('.').pop().toLowerCase() : '';
   if (!category) {
     showError(`不支持的文件格式: ${fileName}`);
     return;
   }
+  if (ext === '.doc' || ext === '.ppt') {
+    // Wait for ontoolresult's verifiedLocalPath to trigger server-side legacy conversion
+    setLoading(true, `正在准备转换旧版文档 ${fileName}...`);
+    state.lastFileEntrypointUri = '';
+    return;
+  }
+
   setLoading(true, `正在加载 ${fileName}...`);
   try {
-    const res = await app.readServerResource({ uri: fileEntry.resourceUri });
+    const res = await app.readServerResource({ uri });
     const item = res?.contents?.[0];
     let buffer = null;
     let csvText = null;
@@ -826,6 +835,7 @@ async function openFromFileEntrypoint(fileEntry, localPath = '') {
     setDrawerOpen(false);
     await renderCurrentFile();
   } catch (err) {
+    state.lastFileEntrypointUri = '';
     showError(`读取 ${fileName} 失败: ${err.message}`);
   }
 }

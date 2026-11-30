@@ -1054,12 +1054,14 @@ async function readAppHtml() {
 
 function fileUriToLocalPath(uri) {
   if (!uri || typeof uri !== 'string') return '';
-  if (!uri.startsWith('file://')) return '';
+  if (!/^file:\/\//i.test(uri)) return '';
   try {
-    return fileURLToPath(uri);
+    // Normalize URL-encoded Windows drive colon (%3A) before fileURLToPath
+    const normalized = uri.replace(/^file:\/\/\/([A-Za-z])%3A/i, 'file:///$1:');
+    return fileURLToPath(normalized);
   } catch {
     try {
-      let p = decodeURIComponent(uri.replace(/^file:\/\/\/?/i, ''));
+      let p = decodeURIComponent(uri.replace(/^file:\/\/(?:localhost)?\/?/i, ''));
       if (process.platform === 'win32') {
         p = p.replace(/\//g, '\\');
         if (/^\\[A-Za-z]:/.test(p)) p = p.slice(1);
