@@ -1,8 +1,8 @@
 {
   "name": "office-viewer",
   "displayName": "Office Viewer",
-  "version": "1.2.0",
-  "description": "Preview Word (.docx/.doc), Excel (.xlsx/.xls/.csv), and PowerPoint (.pptx/.ppt) files directly in the Antigravity side pane with auto-preview rules, version quick-switch tabs, live auto-follow, and conversation document scoping.",
+  "version": "2.0.0",
+  "description": "Native MCP App plugin for Google Antigravity: click-to-preview Word (.docx/.doc), Excel/CSV/TSV/ODS, and PowerPoint (.pptx/.ppt) in native file tabs & side pane, with Ctrl+Wheel zoom, formula bar, PPT speaker notes, live auto-follow, and conversation doc scoping.",
   "author": {
     "name": "cyth01",
     "url": "https://github.com/cyth01"

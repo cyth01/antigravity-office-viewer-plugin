@@ -3,10 +3,13 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import JSZip from 'jszip';
+import mammoth from 'mammoth';
+import * as XLSX from 'xlsx';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -53,16 +56,26 @@ const OFFICE_EXTS = new Map([
   ['.doc', 'word'],
   ['.xlsx', 'excel'],
   ['.xls', 'excel'],
+  ['.xlsm', 'excel'],
   ['.csv', 'excel'],
+  ['.tsv', 'excel'],
+  ['.ods', 'excel'],
   ['.pptx', 'ppt'],
   ['.ppt', 'ppt'],
 ]);
 
+const SUPPORTED_EXTENSIONS = Array.from(OFFICE_EXTS.keys());
+const EXT_REGEX_GROUP = '(?:docx|doc|xlsx|xls|xlsm|csv|tsv|ods|pptx|ppt)';
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const WIN_OFFICE_PATH_RE =
-  /(?:file:\/\/\/)?([A-Za-z]:[\\/][^"'`<>\r\n|*?\t]+?\.(?:docx|doc|xlsx|xls|csv|pptx|ppt))(?=$|[\s"'`<>()\[\]{},;：，。！？])/gi;
-const POSIX_OFFICE_PATH_RE =
-  /(?:file:\/\/)?(\/[^"'`<>\r\n|*?\t]+?\.(?:docx|doc|xlsx|xls|csv|pptx|ppt))(?=$|[\s"'`<>()\[\]{},;：，。！？])/gi;
+const WIN_OFFICE_PATH_RE = new RegExp(
+  `(?:file:\\/\\/\\/)?([A-Za-z]:[\\\\/][^"'\`<>\\r\\n|*?\\t]+?\\.${EXT_REGEX_GROUP})(?=$|[\\s"'\`<>()\\[\\]{},;：，。！？])`,
+  'gi'
+);
+const POSIX_OFFICE_PATH_RE = new RegExp(
+  `(?:file:\\/\\/)?(\\/[^"'\`<>\\r\\n|*?\\t]+?\\.${EXT_REGEX_GROUP})(?=$|[\\s"'\`<>()\\[\\]{},;：，。！？])`,
+  'gi'
+);
 
 function getCategory(ext) {
   return OFFICE_EXTS.get(ext.toLowerCase()) || null;
@@ -1039,12 +1052,177 @@ async function readAppHtml() {
   return fsp.readFile(htmlPath, 'utf-8');
 }
 
+function fileUriToLocalPath(uri) {
+  if (!uri || typeof uri !== 'string') return '';
+  if (!uri.startsWith('file://')) return '';
+  try {
+    return fileURLToPath(uri);
+  } catch {
+    try {
+      let p = decodeURIComponent(uri.replace(/^file:\/\/\/?/i, ''));
+      if (process.platform === 'win32') {
+        p = p.replace(/\//g, '\\');
+        if (/^\\[A-Za-z]:/.test(p)) p = p.slice(1);
+      } else if (!p.startsWith('/')) {
+        p = '/' + p;
+      }
+      return p;
+    } catch {
+      return '';
+    }
+  }
+}
+
+async function extractOfficeText(meta) {
+  let readPath = meta.filePath;
+  let renderExt = meta.ext;
+  if (meta.ext === '.doc' || meta.ext === '.ppt') {
+    const converted = await convertLegacyOffice(meta);
+    readPath = converted.convertedPath;
+    renderExt = converted.renderExt;
+  }
+  const buf = await fsp.readFile(readPath);
+
+  if (meta.category === 'word') {
+    const res = await mammoth.extractRawText({ buffer: buf });
+    return {
+      format: 'word',
+      text: (res.value || '').trim(),
+    };
+  }
+
+  if (meta.category === 'excel') {
+    const wb =
+      renderExt === '.csv' || renderExt === '.tsv'
+        ? XLSX.read(decodeCsvText(buf), { type: 'string' })
+        : XLSX.read(buf, { type: 'buffer', cellDates: true });
+    const parts = [];
+    for (const name of wb.SheetNames) {
+      const sheet = wb.Sheets[name];
+      const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
+      parts.push(`## Sheet: ${name}\n${csv.trim()}`);
+    }
+    return {
+      format: 'excel',
+      sheets: wb.SheetNames,
+      text: parts.join('\n\n'),
+    };
+  }
+
+  if (meta.category === 'ppt') {
+    const zip = await JSZip.loadAsync(buf);
+    const slideFiles = Object.keys(zip.files)
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+      .sort((a, b) => {
+        const na = Number(a.match(/(\d+)\.xml$/)?.[1] || 0);
+        const nb = Number(b.match(/(\d+)\.xml$/)?.[1] || 0);
+        return na - nb;
+      });
+    const slides = [];
+    for (let i = 0; i < slideFiles.length; i++) {
+      const xml = await zip.files[slideFiles[i]].async('string');
+      const texts = [...xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g)].map((m) =>
+        m[1]
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+      );
+      let notes = '';
+      const noteKey = `ppt/notesSlides/notesSlide${i + 1}.xml`;
+      if (zip.files[noteKey]) {
+        const nXml = await zip.files[noteKey].async('string');
+        notes = [...nXml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g)]
+          .map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'))
+          .join(' ')
+          .trim();
+      }
+      slides.push(
+        `## Slide ${i + 1}\n${texts.join(' ').trim()}${notes ? `\n[Notes]: ${notes}` : ''}`
+      );
+    }
+    return {
+      format: 'ppt',
+      slideCount: slides.length,
+      text: slides.join('\n\n'),
+    };
+  }
+
+  throw new Error(`Unsupported category: ${meta.category}`);
+}
+
 const server = new McpServer({
   name: 'office-viewer',
-  version: '1.2.0',
+  version: '2.0.0',
 });
 
-// 1. Main UI tool
+// 0. Native File-Tab Entrypoint — clicking ANY Office file link in chat or workspace opens this directly!
+registerAppTool(
+  server,
+  'view_office_file',
+  {
+    title: 'Office Viewer',
+    description:
+      'Native Antigravity custom file viewer for Word (.docx/.doc), Excel (.xlsx/.xls/.xlsm/.csv/.tsv/.ods), and PowerPoint (.pptx/.ppt) files.',
+    inputSchema: z.object({
+      file: z
+        .object({
+          name: z.string(),
+          resourceUri: z.string(),
+        })
+        .optional(),
+    }),
+    _meta: {
+      ui: { resourceUri: APP_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          {
+            type: 'file',
+            title: 'Office Viewer',
+            extensions: SUPPORTED_EXTENSIONS,
+          },
+        ],
+      },
+    },
+  },
+  async ({ file } = {}) => {
+    const name = file?.name || '';
+    const resourceUri = file?.resourceUri || '';
+    const localPath = fileUriToLocalPath(resourceUri);
+    const hasLocal = Boolean(localPath && fs.existsSync(localPath));
+    let meta = null;
+    let siblings = [];
+    let recent = [];
+    if (hasLocal) {
+      try {
+        meta = await getFileMeta(localPath);
+        recent = await recordRecent(meta);
+        siblings = await buildSiblingTabs(meta.filePath);
+      } catch {
+        // fallback to host readServerResource
+      }
+    }
+    return {
+      content: [
+        {
+          type: 'text',
+          text: name ? `Opened ${name} in Office Viewer.` : 'Opened Office Viewer.',
+        },
+      ],
+      structuredContent: {
+        mode: 'file_entrypoint',
+        fileEntry: file || null,
+        localPath: meta?.filePath || '',
+        file: meta,
+        directory: meta ? path.dirname(meta.filePath) : '',
+        siblings,
+        recent,
+      },
+    };
+  }
+);
+
+// 1. Main UI tool (side pane "+" menu, left sidebar, & agent auto-preview)
 registerAppTool(
   server,
   'open_office_file',
@@ -1237,7 +1415,7 @@ registerAppTool(
         recent,
       };
 
-      if (renderExt === '.csv') {
+      if (renderExt === '.csv' || renderExt === '.tsv') {
         payload.csvText = decodeCsvText(buf);
       } else {
         payload.base64 = buf.toString('base64');
@@ -1454,7 +1632,126 @@ registerAppTool(
   }
 );
 
-// 7. App-only tool: remove recent
+// 7. App-only tool: open file in external default OS app (WPS / MS Office)
+registerAppTool(
+  server,
+  'app_open_external',
+  {
+    title: 'Open File Externally',
+    description: 'Opens a local Office file in the system default application (e.g. WPS / MS Office).',
+    inputSchema: z.object({
+      filePath: z.string(),
+    }),
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ filePath }) => {
+    try {
+      const meta = await getFileMeta(filePath);
+      if (process.platform === 'win32') {
+        spawn('cmd.exe', ['/c', 'start', '', meta.filePath], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        }).unref();
+      } else if (process.platform === 'darwin') {
+        spawn('open', [meta.filePath], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('xdg-open', [meta.filePath], { detached: true, stdio: 'ignore' }).unref();
+      }
+      return {
+        content: [{ type: 'text', text: `Opened ${meta.fileName} externally` }],
+        structuredContent: { ok: true },
+      };
+    } catch (err) {
+      return { isError: true, content: [{ type: 'text', text: err.message }] };
+    }
+  }
+);
+
+// 8. App-only tool: reveal file in OS file manager (Windows Explorer / Finder)
+registerAppTool(
+  server,
+  'app_reveal_in_explorer',
+  {
+    title: 'Reveal File in Explorer',
+    description: 'Opens the OS file explorer and highlights the specified file.',
+    inputSchema: z.object({
+      filePath: z.string(),
+    }),
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ filePath }) => {
+    try {
+      const meta = await getFileMeta(filePath);
+      if (process.platform === 'win32') {
+        spawn('explorer.exe', [`/select,${meta.filePath}`], {
+          detached: true,
+          stdio: 'ignore',
+        }).unref();
+      } else if (process.platform === 'darwin') {
+        spawn('open', ['-R', meta.filePath], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('xdg-open', [path.dirname(meta.filePath)], {
+          detached: true,
+          stdio: 'ignore',
+        }).unref();
+      }
+      return {
+        content: [{ type: 'text', text: `Revealed ${meta.fileName}` }],
+        structuredContent: { ok: true },
+      };
+    } catch (err) {
+      return { isError: true, content: [{ type: 'text', text: err.message }] };
+    }
+  }
+);
+
+// 9. Model tool: read structured text from Word, Excel, CSV/TSV/ODS, and PowerPoint
+server.registerTool(
+  'read_office_text',
+  {
+    title: 'Read Office Document Text',
+    description:
+      'Extracts readable text, spreadsheet sheets (CSV), or PowerPoint slide text + speaker notes from local Word (.docx/.doc), Excel (.xlsx/.xls/.xlsm/.csv/.tsv/.ods), and PowerPoint (.pptx/.ppt) files.',
+    inputSchema: z.object({
+      filePath: z.string().describe('Absolute path to the local Office document.'),
+      maxChars: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe('Optional maximum character limit for the returned text (default 60000).'),
+    }),
+  },
+  async ({ filePath, maxChars = 60000 }) => {
+    try {
+      const meta = await getFileMeta(filePath);
+      const extracted = await extractOfficeText(meta);
+      const truncated = extracted.text.length > maxChars;
+      const body = truncated
+        ? `${extracted.text.slice(0, maxChars)}\n\n...[truncated at ${maxChars} chars, total ${extracted.text.length}]`
+        : extracted.text;
+      return {
+        content: [{ type: 'text', text: body || '(Document is empty)' }],
+        structuredContent: {
+          fileName: meta.fileName,
+          filePath: meta.filePath,
+          format: extracted.format,
+          sheets: extracted.sheets,
+          slideCount: extracted.slideCount,
+          truncated,
+        },
+      };
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `读取文档失败: ${err.message}` }],
+      };
+    }
+  }
+);
+
+// 10. App-only tool: remove recent
 registerAppTool(
   server,
   'app_remove_recent',

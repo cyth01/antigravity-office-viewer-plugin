@@ -992,6 +992,54 @@ html, body {
   overflow: hidden;
 }
 
+.excel-formula-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-primary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.formula-ref {
+  min-width: 44px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  text-align: center;
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--excel-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.formula-fx {
+  font-style: italic;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.formula-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.excel-table td.selected-cell {
+  outline: 2px solid var(--excel-color);
+  outline-offset: -2px;
+  background: rgba(33, 115, 70, 0.08) !important;
+}
+
 .excel-grid-wrap {
   flex: 1;
   min-height: 0;
@@ -1104,17 +1152,52 @@ html, body {
 /* PPT panel */
 .ppt-panel {
   background: var(--bg-tertiary);
-  padding: 14px;
-  overflow: auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .ppt-stage-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 100%;
+}
+
+.ppt-notes-panel {
+  flex-shrink: 0;
+  max-height: 180px;
+  background: var(--bg-primary);
+  border-top: 1px solid var(--border-primary);
+  display: flex;
+  flex-direction: column;
+}
+
+.ppt-notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 12px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ppt-notes-body {
+  padding: 8px 12px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--text-primary);
 }
 
 .ppt-stage-host .pptx-preview-wrapper {

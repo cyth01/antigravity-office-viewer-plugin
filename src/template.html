@@ -58,6 +58,12 @@
             <span id="ppt-page-label" class="page-label">1 / 1</span>
             <button id="btn-ppt-next" class="icon-btn sm" title="下一页 (→)">›</button>
           </div>
+          <div class="zoom-group">
+            <button id="btn-ppt-zoom-out" class="icon-btn sm" title="缩小 (Ctrl + -)">−</button>
+            <button id="btn-ppt-zoom-fit" class="text-btn sm" title="重置缩放 (Ctrl + 0)">100%</button>
+            <button id="btn-ppt-zoom-in" class="icon-btn sm" title="放大 (Ctrl + +)">+</button>
+          </div>
+          <button id="btn-ppt-notes" class="text-btn sm hidden" title="显示或隐藏演讲者备注">备注</button>
         </div>
       </div>
 
@@ -66,6 +72,12 @@
           <span class="live-dot"></span><span>自动跟随</span>
         </button>
         <button id="btn-pick-file" class="action-btn" title="选择本地 Word / Excel / PPT 文件">打开文件</button>
+        <button id="btn-reveal" class="icon-btn hidden" title="在资源管理器 / Finder 中定位文件">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button id="btn-open-ext" class="icon-btn hidden" title="用系统默认软件 (WPS / Office) 打开编辑">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </button>
         <button id="btn-refresh" class="icon-btn hidden" title="重新加载当前文件">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
@@ -75,7 +87,7 @@
         <button id="btn-close-current" class="icon-btn hidden" title="关闭当前预览文档">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
-        <input id="native-file-input" type="file" accept=".docx,.xlsx,.xls,.csv,.pptx" class="hidden" />
+        <input id="native-file-input" type="file" accept=".docx,.xlsx,.xls,.xlsm,.csv,.tsv,.ods,.pptx" class="hidden" />
       </div>
     </header>
 
@@ -193,6 +205,12 @@
 
         <!-- Excel container -->
         <div id="excel-view" class="viewer-panel excel-panel hidden">
+          <div id="excel-formula-bar" class="excel-formula-bar hidden">
+            <span id="excel-cell-ref" class="formula-ref">A1</span>
+            <span class="formula-fx">fx</span>
+            <span id="excel-cell-val" class="formula-val"></span>
+            <button id="btn-copy-cell" class="sibling-act-btn" type="button" title="复制单元格内容或公式">复制</button>
+          </div>
           <div id="excel-grid-wrap" class="excel-grid-wrap"></div>
           <div id="excel-more-bar" class="excel-more-bar hidden">
             <span id="excel-more-info"></span>
@@ -204,6 +222,13 @@
         <!-- PPT container -->
         <div id="ppt-view" class="viewer-panel ppt-panel hidden">
           <div id="ppt-stage-host" class="ppt-stage-host"></div>
+          <aside id="ppt-notes-panel" class="ppt-notes-panel hidden">
+            <div class="ppt-notes-header">
+              <span id="ppt-notes-title">演讲者备注</span>
+              <button id="btn-ppt-notes-close" class="link-btn" type="button">收起</button>
+            </div>
+            <div id="ppt-notes-body" class="ppt-notes-body"></div>
+          </aside>
         </div>
       </main>
     </div>

@@ -5,6 +5,7 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 import * as docxPreview from 'docx-preview';
 import mammoth from 'mammoth/mammoth.browser.min.js';
+import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { init as initPptxPreview } from 'pptx-preview';
 
@@ -79,13 +80,28 @@ const els = {
   btnPptPrev: $('btn-ppt-prev'),
   pptPageLabel: $('ppt-page-label'),
   btnPptNext: $('btn-ppt-next'),
+  btnPptZoomOut: $('btn-ppt-zoom-out'),
+  btnPptZoomFit: $('btn-ppt-zoom-fit'),
+  btnPptZoomIn: $('btn-ppt-zoom-in'),
+  btnPptNotes: $('btn-ppt-notes'),
+  pptNotesPanel: $('ppt-notes-panel'),
+  pptNotesTitle: $('ppt-notes-title'),
+  pptNotesBody: $('ppt-notes-body'),
+  btnPptNotesClose: $('btn-ppt-notes-close'),
 
   btnAutoFollow: $('btn-auto-follow'),
   btnPickFile: $('btn-pick-file'),
+  btnReveal: $('btn-reveal'),
+  btnOpenExt: $('btn-open-ext'),
   btnRefresh: $('btn-refresh'),
   btnAttachAi: $('btn-attach-ai'),
   btnCloseCurrent: $('btn-close-current'),
   nativeFileInput: $('native-file-input'),
+
+  excelFormulaBar: $('excel-formula-bar'),
+  excelCellRef: $('excel-cell-ref'),
+  excelCellVal: $('excel-cell-val'),
+  btnCopyCell: $('btn-copy-cell'),
 
   siblingBar: $('sibling-bar'),
   siblingTabs: $('sibling-tabs'),
@@ -158,12 +174,19 @@ const state = {
   activeSheet: '',
   excelFilter: '',
   excelRowLimit: 500,
+  selectedCellText: '',
 
   // PPT
   pptMode: 'list', // 'list' | 'slide'
   pptxPreviewer: null,
   pptSlideCount: 0,
   pptCurrentIndex: 0,
+  pptZoom: 1,
+  pptNotes: [],
+  pptShowNotes: false,
+
+  // File entrypoint dedup
+  lastFileEntrypointUri: '',
 };
 
 let toastTimer = null;
@@ -191,7 +214,16 @@ function badgeLetter(category) {
 function getCategoryFromName(name) {
   const lower = name.toLowerCase();
   if (lower.endsWith('.docx') || lower.endsWith('.doc')) return 'word';
-  if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) return 'excel';
+  if (
+    lower.endsWith('.xlsx') ||
+    lower.endsWith('.xls') ||
+    lower.endsWith('.xlsm') ||
+    lower.endsWith('.csv') ||
+    lower.endsWith('.tsv') ||
+    lower.endsWith('.ods')
+  ) {
+    return 'excel';
+  }
   if (lower.endsWith('.pptx') || lower.endsWith('.ppt')) return 'ppt';
   return null;
 }
@@ -238,6 +270,8 @@ function updateHeaderForFile(file) {
   if (!file) {
     els.filePill.classList.add('hidden');
     els.brandTitle.classList.remove('hidden');
+    els.btnReveal.classList.add('hidden');
+    els.btnOpenExt.classList.add('hidden');
     els.btnRefresh.classList.add('hidden');
     els.btnAttachAi.classList.add('hidden');
     els.btnCloseCurrent.classList.add('hidden');
@@ -252,8 +286,11 @@ function updateHeaderForFile(file) {
   const suffix = file.convertedFromLegacy ? ' · 已转换' : '';
   els.fileMeta.textContent = `${formatSize(file.size)}${suffix}`;
 
-  els.btnRefresh.classList.toggle('hidden', !file.filePath);
-  els.btnAttachAi.classList.toggle('hidden', !(state.canUpdateContext && file.filePath));
+  const hasLocal = Boolean(file.filePath);
+  els.btnReveal.classList.toggle('hidden', !hasLocal);
+  els.btnOpenExt.classList.toggle('hidden', !hasLocal);
+  els.btnRefresh.classList.toggle('hidden', !hasLocal);
+  els.btnAttachAi.classList.toggle('hidden', !(state.canUpdateContext && hasLocal));
   els.btnCloseCurrent.classList.remove('hidden');
 }
 
@@ -688,7 +725,7 @@ async function openLocalPickedFile(file) {
   try {
     let buffer = null;
     let csvText = null;
-    if (ext === '.csv') {
+    if (ext === '.csv' || ext === '.tsv') {
       const ab = await file.arrayBuffer();
       try {
         csvText = new TextDecoder('utf-8', { fatal: true }).decode(ab);
@@ -714,6 +751,82 @@ async function openLocalPickedFile(file) {
     await renderCurrentFile();
   } catch (err) {
     showError(`渲染失败: ${err.message}`);
+  }
+}
+
+async function openFromFileEntrypoint(fileEntry, localPath = '') {
+  if (!fileEntry?.resourceUri) return;
+  if (state.lastFileEntrypointUri === fileEntry.resourceUri && state.currentFile) return;
+  state.lastFileEntrypointUri = fileEntry.resourceUri;
+
+  // Prefer local path through our server when available (enables legacy .doc/.ppt conversion, >10 MiB, sibling tabs, live reload, reveal/external open)
+  if (localPath) {
+    els.pathInput.value = localPath;
+    await openServerFile(localPath);
+    return;
+  }
+
+  // Fallback: decode file:// URI if host passed it directly in ontoolinput
+  const inferredPath = extractOfficePathFromString(fileEntry.resourceUri);
+  if (inferredPath) {
+    try {
+      els.pathInput.value = inferredPath;
+      await openServerFile(inferredPath);
+      return;
+    } catch {
+      // Fall through to host readServerResource
+    }
+  }
+
+  // Standard MCP Apps file entrypoint read via host resource proxy
+  const fileName = fileEntry.name || 'document';
+  const category = getCategoryFromName(fileName);
+  const ext = '.' + fileName.split('.').pop().toLowerCase();
+  if (!category) {
+    showError(`不支持的文件格式: ${fileName}`);
+    return;
+  }
+  setLoading(true, `正在加载 ${fileName}...`);
+  try {
+    const res = await app.readServerResource({ uri: fileEntry.resourceUri });
+    const item = res?.contents?.[0];
+    let buffer = null;
+    let csvText = null;
+    let size = 0;
+
+    if (item?.blob) {
+      buffer = base64ToArrayBuffer(item.blob);
+      size = buffer.byteLength;
+      if (ext === '.csv' || ext === '.tsv') {
+        try {
+          csvText = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+        } catch {
+          csvText = new TextDecoder('gb18030').decode(buffer);
+        }
+      }
+    } else if (typeof item?.text === 'string') {
+      csvText = item.text;
+      buffer = new TextEncoder().encode(item.text).buffer;
+      size = buffer.byteLength;
+    } else {
+      throw new Error('宿主未返回文件内容');
+    }
+
+    state.currentFile = {
+      filePath: '',
+      fileName,
+      ext,
+      renderExt: ext,
+      category,
+      size,
+      convertedFromLegacy: false,
+      buffer,
+      csvText,
+    };
+    setDrawerOpen(false);
+    await renderCurrentFile();
+  } catch (err) {
+    showError(`读取 ${fileName} 失败: ${err.message}`);
   }
 }
 
@@ -812,12 +925,14 @@ function colIndexToLetter(idx) {
 function renderExcel(file) {
   els.excelControls.classList.remove('hidden');
   els.excelView.classList.remove('hidden');
+  els.excelFormulaBar.classList.add('hidden');
   els.excelSearch.value = '';
   state.excelFilter = '';
   state.excelRowLimit = 500;
+  state.selectedCellText = '';
 
   let wb;
-  if (file.renderExt === '.csv') {
+  if (file.renderExt === '.csv' || file.renderExt === '.tsv') {
     wb = XLSX.read(file.csvText || '', { type: 'string' });
   } else {
     wb = XLSX.read(new Uint8Array(file.buffer), { type: 'array', cellDates: true });
@@ -949,10 +1064,22 @@ function renderActiveSheet() {
 
       const addr = XLSX.utils.encode_cell({ r, c });
       const cell = sheet[addr];
+      const formatted = cell ? XLSX.utils.format_cell(cell) : '';
       if (cell) {
-        td.textContent = XLSX.utils.format_cell(cell);
+        td.textContent = formatted;
         if (cell.t === 'n') td.classList.add('num-cell');
       }
+      td.onclick = () => {
+        const prevSel = tbody.querySelector('td.selected-cell');
+        if (prevSel) prevSel.classList.remove('selected-cell');
+        td.classList.add('selected-cell');
+        const displayFormula = cell?.f ? `=${cell.f}` : formatted;
+        state.selectedCellText = displayFormula;
+        els.excelCellRef.textContent = addr;
+        els.excelCellVal.textContent = displayFormula || '(空)';
+        els.excelCellVal.title = displayFormula;
+        els.excelFormulaBar.classList.remove('hidden');
+      };
       tr.appendChild(td);
     }
 
@@ -976,7 +1103,7 @@ function renderActiveSheet() {
   }
 }
 
-// 3. PowerPoint Renderer (pptx-preview)
+// 3. PowerPoint Renderer (pptx-preview + Speaker Notes)
 function cleanupPpt() {
   if (state.pptxPreviewer) {
     try {
@@ -987,6 +1114,68 @@ function cleanupPpt() {
     state.pptxPreviewer = null;
   }
   els.pptStageHost.innerHTML = '';
+  els.pptNotesPanel.classList.add('hidden');
+  els.btnPptNotes.classList.add('hidden');
+}
+
+async function extractPptSpeakerNotes(buffer) {
+  const notes = [];
+  try {
+    const zip = await JSZip.loadAsync(buffer.slice(0));
+    const noteKeys = Object.keys(zip.files)
+      .filter((k) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/i.test(k))
+      .sort((a, b) => Number(a.match(/(\d+)\.xml$/)?.[1] || 0) - Number(b.match(/(\d+)\.xml$/)?.[1] || 0));
+
+    for (const k of noteKeys) {
+      const idx = Number(k.match(/(\d+)\.xml$/)?.[1] || 0);
+      const xml = await zip.files[k].async('string');
+      const text = [...xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g)]
+        .map((m) =>
+          m[1]
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+        )
+        .join('')
+        .trim();
+      if (text) notes.push({ slide: idx, text });
+    }
+  } catch {
+    // ignore notes extraction failure
+  }
+  return notes;
+}
+
+function applyPptZoom() {
+  els.btnPptZoomFit.textContent = `${Math.round(state.pptZoom * 100)}%`;
+  const wrapper = els.pptStageHost.querySelector('.pptx-preview-wrapper');
+  if (wrapper) {
+    wrapper.style.zoom = String(state.pptZoom);
+  }
+}
+
+function renderPptNotes() {
+  const notes = state.pptNotes || [];
+  const hasNotes = notes.length > 0;
+  els.btnPptNotes.classList.toggle('hidden', !hasNotes);
+  els.btnPptNotes.classList.toggle('active', state.pptShowNotes);
+  if (!hasNotes || !state.pptShowNotes) {
+    els.pptNotesPanel.classList.add('hidden');
+    return;
+  }
+  els.pptNotesPanel.classList.remove('hidden');
+  if (state.pptMode === 'slide') {
+    const curSlide = (state.pptxPreviewer?.currentIndex ?? state.pptCurrentIndex) + 1;
+    els.pptNotesTitle.textContent = `第 ${curSlide} 页演讲者备注`;
+    const match = notes.find((n) => n.slide === curSlide);
+    els.pptNotesBody.textContent = match ? match.text : '（本页无演讲者备注）';
+  } else {
+    els.pptNotesTitle.textContent = `全部演讲者备注 (${notes.length} 页)`;
+    els.pptNotesBody.textContent = notes
+      .map((n) => `【第 ${n.slide} 页】\n${n.text}`)
+      .join('\n\n');
+  }
 }
 
 async function renderPpt(file) {
@@ -996,8 +1185,9 @@ async function renderPpt(file) {
   els.btnPptList.classList.toggle('active', state.pptMode === 'list');
   els.btnPptSlide.classList.toggle('active', state.pptMode === 'slide');
   els.pptPager.classList.toggle('hidden', state.pptMode !== 'slide');
+  state.pptZoom = 1;
 
-  const availWidth = Math.max(300, els.pptView.clientWidth - 36);
+  const availWidth = Math.max(300, els.pptStageHost.clientWidth - 36);
   const slideWidth = Math.min(960, availWidth);
   const slideHeight = Math.round((slideWidth * 9) / 16);
 
@@ -1011,7 +1201,10 @@ async function renderPpt(file) {
 
   state.pptSlideCount = previewer.slideCount || 0;
   state.pptCurrentIndex = previewer.currentIndex || 0;
+  state.pptNotes = await extractPptSpeakerNotes(file.buffer);
+  applyPptZoom();
   updatePptPager();
+  renderPptNotes();
 }
 
 function updatePptPager() {
@@ -1020,6 +1213,7 @@ function updatePptPager() {
   els.pptPageLabel.textContent = `${cur} / ${total}`;
   els.btnPptPrev.disabled = cur <= 1;
   els.btnPptNext.disabled = cur >= total;
+  if (state.pptShowNotes) renderPptNotes();
 }
 
 // ---------- Event Listeners ----------
@@ -1097,6 +1291,36 @@ els.btnClearRecent.onclick = async (e) => {
 els.btnRefresh.onclick = () => {
   if (state.currentFile?.filePath) {
     openServerFile(state.currentFile.filePath);
+  }
+};
+
+els.btnReveal.onclick = async () => {
+  if (!state.currentFile?.filePath) return;
+  try {
+    await callServer('app_reveal_in_explorer', { filePath: state.currentFile.filePath });
+    showToast('已在文件管理器中定位该文件');
+  } catch (err) {
+    showToast(`定位失败: ${err.message}`);
+  }
+};
+
+els.btnOpenExt.onclick = async () => {
+  if (!state.currentFile?.filePath) return;
+  try {
+    await callServer('app_open_external', { filePath: state.currentFile.filePath });
+    showToast('已调用系统默认程序打开');
+  } catch (err) {
+    showToast(`外部打开失败: ${err.message}`);
+  }
+};
+
+els.btnCopyCell.onclick = async () => {
+  if (!state.selectedCellText) return;
+  try {
+    await navigator.clipboard.writeText(state.selectedCellText);
+    showToast('已复制单元格内容');
+  } catch {
+    showToast('复制失败，请手动选中复制');
   }
 };
 
@@ -1195,10 +1419,95 @@ els.btnPptNext.onclick = () => {
   state.pptxPreviewer.renderNextSlide();
   updatePptPager();
 };
+els.btnPptZoomOut.onclick = () => {
+  state.pptZoom = Math.max(0.4, Number((state.pptZoom - 0.1).toFixed(2)));
+  applyPptZoom();
+};
+els.btnPptZoomIn.onclick = () => {
+  state.pptZoom = Math.min(2.5, Number((state.pptZoom + 0.1).toFixed(2)));
+  applyPptZoom();
+};
+els.btnPptZoomFit.onclick = () => {
+  state.pptZoom = 1;
+  applyPptZoom();
+};
+els.btnPptNotes.onclick = () => {
+  state.pptShowNotes = !state.pptShowNotes;
+  renderPptNotes();
+};
+els.btnPptNotesClose.onclick = () => {
+  state.pptShowNotes = false;
+  renderPptNotes();
+};
+
+// Smooth Ctrl + Wheel zoom for Word & PowerPoint
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const cat = state.currentFile?.category;
+    if (cat === 'word' && state.wordMode === 'layout') {
+      e.preventDefault();
+      state.wordAutoFit = false;
+      const step = e.deltaY < 0 ? 0.08 : -0.08;
+      state.wordZoom = Math.min(2.5, Math.max(0.4, Number((state.wordZoom + step).toFixed(2))));
+      applyWordZoom();
+    } else if (cat === 'ppt') {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.08 : -0.08;
+      state.pptZoom = Math.min(2.5, Math.max(0.4, Number((state.pptZoom + step).toFixed(2))));
+      applyPptZoom();
+    }
+  },
+  { passive: false }
+);
 
 window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+  // Ctrl/Cmd + (+/-/0) zoom shortcuts
+  if (e.ctrlKey || e.metaKey) {
+    const cat = state.currentFile?.category;
+    if (e.key === '=' || e.key === '+') {
+      if (cat === 'word' && state.wordMode === 'layout') {
+        e.preventDefault();
+        state.wordAutoFit = false;
+        state.wordZoom = Math.min(2.5, Number((state.wordZoom + 0.1).toFixed(2)));
+        applyWordZoom();
+      } else if (cat === 'ppt') {
+        e.preventDefault();
+        state.pptZoom = Math.min(2.5, Number((state.pptZoom + 0.1).toFixed(2)));
+        applyPptZoom();
+      }
+      return;
+    }
+    if (e.key === '-') {
+      if (cat === 'word' && state.wordMode === 'layout') {
+        e.preventDefault();
+        state.wordAutoFit = false;
+        state.wordZoom = Math.max(0.4, Number((state.wordZoom - 0.1).toFixed(2)));
+        applyWordZoom();
+      } else if (cat === 'ppt') {
+        e.preventDefault();
+        state.pptZoom = Math.max(0.4, Number((state.pptZoom - 0.1).toFixed(2)));
+        applyPptZoom();
+      }
+      return;
+    }
+    if (e.key === '0') {
+      if (cat === 'word' && state.wordMode === 'layout') {
+        e.preventDefault();
+        applyWordFitWidth();
+      } else if (cat === 'ppt') {
+        e.preventDefault();
+        state.pptZoom = 1;
+        applyPptZoom();
+      }
+      return;
+    }
+  }
+
   if (state.currentFile?.category === 'ppt' && state.pptMode === 'slide' && state.pptxPreviewer) {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
       e.preventDefault();
       state.pptxPreviewer.renderPreSlide();
@@ -1258,7 +1567,7 @@ function extractOfficePathFromString(raw) {
     return p.replace(/\//g, '\\');
   }
 
-  // Handle bare filename (e.g. "简历示例_01.docx") by resolving against known lists
+  // Handle bare filename (e.g. "example.docx") by resolving against known lists
   const bareMatch = unescaped.match(
     /([^\\/"'`<>\r\n|*?\t\s]+?\.(?:docx|doc|xlsx|xls|csv|pptx|ppt))/i
   );
@@ -1457,6 +1766,11 @@ async function applyIncomingToolPayload(sc, { forceBind = false } = {}) {
 }
 
 app.ontoolinput = ({ arguments: args }) => {
+  // Native file entrypoint (clicking a .docx/.xlsx/.pptx link directly in chat or workspace!)
+  if (args?.file?.resourceUri) {
+    openFromFileEntrypoint(args.file);
+    return;
+  }
   // Don't clobber active view with loading spinner if incoming call belongs to a different conversation
   if (
     args?.conversationId &&
@@ -1474,6 +1788,23 @@ app.ontoolinput = ({ arguments: args }) => {
 app.ontoolresult = async (result) => {
   const sc = result?.structuredContent;
   if (!sc) return;
+
+  if (sc.mode === 'file_entrypoint' && sc.fileEntry?.resourceUri) {
+    if (sc.siblings) {
+      state.siblings = sc.siblings;
+      state.latestDirMtimeMs = Math.max(
+        state.latestDirMtimeMs,
+        sc.siblings[0]?.mtimeMs || 0
+      );
+      renderSiblings();
+    }
+    if (sc.recent) {
+      state.recent = sc.recent;
+      renderRecent();
+    }
+    await openFromFileEntrypoint(sc.fileEntry, sc.localPath || '');
+    return;
+  }
 
   const incomingConvId = sc.conversation?.id || '';
   const isForeignConv =
