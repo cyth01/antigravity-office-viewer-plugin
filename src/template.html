@@ -43,6 +43,15 @@
 
         <!-- Excel controls -->
         <div id="excel-controls" class="control-group hidden">
+          <div class="segmented">
+            <button id="btn-excel-styled" class="seg-btn active" title="还原 Excel 原版底色、字体、边框与行列尺寸">原版样式</button>
+            <button id="btn-excel-plain" class="seg-btn" title="纯数据简洁表格视图">素表模式</button>
+          </div>
+          <div class="zoom-group">
+            <button id="btn-excel-zoom-out" class="icon-btn sm" title="缩小 (Ctrl + -)">−</button>
+            <button id="btn-excel-zoom-fit" class="text-btn sm" title="重置缩放 (Ctrl + 0)">100%</button>
+            <button id="btn-excel-zoom-in" class="icon-btn sm" title="放大 (Ctrl + +)">+</button>
+          </div>
           <input id="excel-search" class="search-input" type="search" placeholder="筛选行内容..." />
           <span id="excel-stats" class="meta-chip"></span>
         </div>
