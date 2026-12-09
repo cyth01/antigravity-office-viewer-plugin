@@ -8,6 +8,12 @@ import mammoth from 'mammoth/mammoth.browser.min.js';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { init as initPptxPreview } from 'pptx-preview';
+import {
+  parseXlsxStyles,
+  applyExcelCellStyle,
+  renderRichTextToCell,
+  applyFontToElement,
+} from './xlsx-styles.js';
 
 // Surface any unexpected runtime error visibly instead of a silent blank view
 window.addEventListener('error', (e) => {
@@ -70,6 +76,11 @@ const els = {
   btnWordZoomIn: $('btn-word-zoom-in'),
 
   excelControls: $('excel-controls'),
+  btnExcelStyled: $('btn-excel-styled'),
+  btnExcelPlain: $('btn-excel-plain'),
+  btnExcelZoomOut: $('btn-excel-zoom-out'),
+  btnExcelZoomFit: $('btn-excel-zoom-fit'),
+  btnExcelZoomIn: $('btn-excel-zoom-in'),
   excelSearch: $('excel-search'),
   excelStats: $('excel-stats'),
 
@@ -171,6 +182,9 @@ const state = {
 
   // Excel
   workbook: null,
+  excelStyles: null,
+  excelStyledMode: true,
+  excelZoom: 1,
   activeSheet: '',
   excelFilter: '',
   excelRowLimit: 500,
@@ -853,7 +867,7 @@ async function renderCurrentFile() {
     if (file.category === 'word') {
       await renderWord(file);
     } else if (file.category === 'excel') {
-      renderExcel(file);
+      await renderExcel(file);
     } else if (file.category === 'ppt') {
       await renderPpt(file);
     }
@@ -886,6 +900,9 @@ async function renderWord(file) {
       renderHeaders: true,
       renderFooters: true,
       renderFootnotes: true,
+      renderEndnotes: true,
+      renderAltChunks: true,
+      experimental: true,
     });
     if (state.wordAutoFit) {
       applyWordFitWidth();
@@ -932,7 +949,7 @@ function colIndexToLetter(idx) {
   return s;
 }
 
-function renderExcel(file) {
+async function renderExcel(file) {
   els.excelControls.classList.remove('hidden');
   els.excelView.classList.remove('hidden');
   els.excelFormulaBar.classList.add('hidden');
@@ -940,17 +957,41 @@ function renderExcel(file) {
   state.excelFilter = '';
   state.excelRowLimit = 500;
   state.selectedCellText = '';
+  state.excelZoom = 1;
 
   let wb;
   if (file.renderExt === '.csv' || file.renderExt === '.tsv') {
     wb = XLSX.read(file.csvText || '', { type: 'string' });
+    state.excelStyles = null;
   } else {
     wb = XLSX.read(new Uint8Array(file.buffer), { type: 'array', cellDates: true });
+    if (file.renderExt === '.xlsx' || file.renderExt === '.xlsm') {
+      state.excelStyles = await parseXlsxStyles(file.buffer);
+    } else {
+      state.excelStyles = null;
+    }
   }
   state.workbook = wb;
   state.activeSheet = wb.SheetNames[0] || '';
+  updateExcelModeButtons();
   renderExcelTabs();
   renderActiveSheet();
+}
+
+function updateExcelModeButtons() {
+  const hasStyles = Boolean(state.excelStyles);
+  const useStyled = hasStyles && state.excelStyledMode;
+  els.btnExcelStyled.classList.toggle('active', useStyled);
+  els.btnExcelPlain.classList.toggle('active', !useStyled);
+  els.btnExcelStyled.disabled = !hasStyles;
+}
+
+function applyExcelZoom() {
+  els.btnExcelZoomFit.textContent = `${Math.round(state.excelZoom * 100)}%`;
+  const table = els.excelGridWrap.querySelector('table.excel-table');
+  if (table) {
+    table.style.zoom = String(state.excelZoom);
+  }
 }
 
 function renderExcelTabs() {
@@ -985,10 +1026,33 @@ function renderActiveSheet() {
     return;
   }
 
+  const sheetStyle =
+    state.excelStyledMode && state.excelStyles
+      ? state.excelStyles.sheets.get(state.activeSheet) || null
+      : null;
+  const useStyled = Boolean(sheetStyle);
+  els.excelGridWrap.classList.toggle('excel-styled-wrap', useStyled);
+
   const range = XLSX.utils.decode_range(sheet['!ref']);
+  if (useStyled) {
+    if (sheetStyle.maxStyledRow > range.e.r) {
+      range.e.r = Math.min(sheetStyle.maxStyledRow, range.e.r + 30);
+    }
+    if (sheetStyle.maxStyledCol > range.e.c) {
+      range.e.c = Math.min(sheetStyle.maxStyledCol, range.e.c + 15);
+    }
+  }
   const totalRows = range.e.r - range.s.r + 1;
   const totalCols = Math.min(range.e.c - range.s.c + 1, 100);
   const filter = state.excelFilter.trim().toLowerCase();
+
+  // Build visible column list (respecting hidden columns in styled mode)
+  const visibleCols = [];
+  for (let cOffset = 0; cOffset < totalCols; cOffset++) {
+    const c = range.s.c + cOffset;
+    if (useStyled && sheetStyle.cols.get(c)?.hidden) continue;
+    visibleCols.push(c);
+  }
 
   // Build merge lookup
   const mergeMap = new Map();
@@ -1012,6 +1076,30 @@ function renderActiveSheet() {
 
   const table = document.createElement('table');
   table.className = 'excel-table';
+  if (useStyled) {
+    table.classList.add('excel-styled');
+    if (!sheetStyle.showGridLines) table.classList.add('no-gridlines');
+    if (state.excelStyles?.baseFont) {
+      applyFontToElement(table, state.excelStyles.baseFont);
+    }
+
+    const colgroup = document.createElement('colgroup');
+    const rowNumCol = document.createElement('col');
+    rowNumCol.style.width = '42px';
+    colgroup.appendChild(rowNumCol);
+
+    let totalWidthPx = 42;
+    for (const c of visibleCols) {
+      const col = document.createElement('col');
+      const colInfo = sheetStyle.cols.get(c);
+      const w = colInfo?.widthPx || sheetStyle.defaultColWidthPx || 84;
+      col.style.width = `${w}px`;
+      totalWidthPx += w;
+      colgroup.appendChild(col);
+    }
+    table.style.width = `${totalWidthPx}px`;
+    table.appendChild(colgroup);
+  }
 
   const thead = document.createElement('thead');
   const headTr = document.createElement('tr');
@@ -1020,9 +1108,9 @@ function renderActiveSheet() {
   corner.textContent = '#';
   headTr.appendChild(corner);
 
-  for (let c = 0; c < totalCols; c++) {
+  for (const c of visibleCols) {
     const th = document.createElement('th');
-    th.textContent = colIndexToLetter(range.s.c + c);
+    th.textContent = colIndexToLetter(c);
     headTr.appendChild(th);
   }
   thead.appendChild(headTr);
@@ -1034,11 +1122,13 @@ function renderActiveSheet() {
 
   for (let rOffset = 0; rOffset < totalRows; rOffset++) {
     const r = range.s.r + rOffset;
+    const rowInfo = useStyled ? sheetStyle.rows.get(r) : null;
+    if (useStyled && rowInfo?.hidden && !filter) continue;
 
     if (filter) {
       let hit = false;
-      for (let cOffset = 0; cOffset < totalCols; cOffset++) {
-        const addr = XLSX.utils.encode_cell({ r, c: range.s.c + cOffset });
+      for (const c of visibleCols) {
+        const addr = XLSX.utils.encode_cell({ r, c });
         const cell = sheet[addr];
         if (cell) {
           const text = XLSX.utils.format_cell(cell);
@@ -1055,13 +1145,16 @@ function renderActiveSheet() {
     if (renderedCount >= state.excelRowLimit) continue;
 
     const tr = document.createElement('tr');
+    if (useStyled) {
+      const h = rowInfo?.heightPx || sheetStyle.defaultRowHeightPx;
+      if (h) tr.style.height = `${h}px`;
+    }
     const rowHeader = document.createElement('td');
     rowHeader.className = 'row-num';
     rowHeader.textContent = String(r + 1);
     tr.appendChild(rowHeader);
 
-    for (let cOffset = 0; cOffset < totalCols; cOffset++) {
-      const c = range.s.c + cOffset;
+    for (const c of visibleCols) {
       const key = `${r},${c}`;
       if (skipSet.has(key)) continue;
 
@@ -1075,10 +1168,18 @@ function renderActiveSheet() {
       const addr = XLSX.utils.encode_cell({ r, c });
       const cell = sheet[addr];
       const formatted = cell ? XLSX.utils.format_cell(cell) : '';
-      if (cell) {
+      const richRuns = useStyled ? sheetStyle.cellRichText.get(key) : null;
+      if (richRuns && richRuns.length > 0) {
+        renderRichTextToCell(td, richRuns);
+      } else if (cell) {
         td.textContent = formatted;
-        if (cell.t === 'n') td.classList.add('num-cell');
       }
+      if (cell && cell.t === 'n') td.classList.add('num-cell');
+
+      if (useStyled) {
+        applyExcelCellStyle(td, state.excelStyles, sheetStyle, r, c, merge, cell?.t === 'n');
+      }
+
       td.onclick = () => {
         const prevSel = tbody.querySelector('td.selected-cell');
         if (prevSel) prevSel.classList.remove('selected-cell');
@@ -1100,6 +1201,7 @@ function renderActiveSheet() {
   table.appendChild(tbody);
   els.excelGridWrap.innerHTML = '';
   els.excelGridWrap.appendChild(table);
+  applyExcelZoom();
 
   els.excelStats.textContent = filter
     ? `${matchedCount} / ${totalRows} 行`
@@ -1188,6 +1290,26 @@ function renderPptNotes() {
   }
 }
 
+async function extractPptSlideAspect(buffer) {
+  try {
+    const zip = await JSZip.loadAsync(buffer.slice(0));
+    const presFile = zip.file('ppt/presentation.xml');
+    if (!presFile) return 9 / 16;
+    const xml = await presFile.async('string');
+    const m = /<[^>]*sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/i.exec(xml) ||
+      /<[^>]*sldSz\b[^>]*\bcy="(\d+)"[^>]*\bcx="(\d+)"/i.exec(xml);
+    if (m) {
+      const isCyFirst = /cy="\d+"[^>]*cx="\d+"/i.test(m[0]);
+      const cx = Number(isCyFirst ? m[2] : m[1]);
+      const cy = Number(isCyFirst ? m[1] : m[2]);
+      if (cx > 0 && cy > 0) return cy / cx;
+    }
+  } catch {
+    // fallback to 16:9
+  }
+  return 9 / 16;
+}
+
 async function renderPpt(file) {
   cleanupPpt();
   els.pptControls.classList.remove('hidden');
@@ -1197,9 +1319,10 @@ async function renderPpt(file) {
   els.pptPager.classList.toggle('hidden', state.pptMode !== 'slide');
   state.pptZoom = 1;
 
+  const aspect = await extractPptSlideAspect(file.buffer);
   const availWidth = Math.max(300, els.pptStageHost.clientWidth - 36);
-  const slideWidth = Math.min(960, availWidth);
-  const slideHeight = Math.round((slideWidth * 9) / 16);
+  const slideWidth = Math.min(1280, availWidth);
+  const slideHeight = Math.round(slideWidth * aspect);
 
   const previewer = initPptxPreview(els.pptStageHost, {
     width: slideWidth,
@@ -1394,6 +1517,31 @@ els.btnWordZoomIn.onclick = () => {
 els.btnWordZoomFit.onclick = () => applyWordFitWidth();
 
 // Excel controls
+els.btnExcelStyled.onclick = () => {
+  if (!state.excelStyles || state.excelStyledMode) return;
+  state.excelStyledMode = true;
+  updateExcelModeButtons();
+  renderActiveSheet();
+};
+els.btnExcelPlain.onclick = () => {
+  if (!state.excelStyledMode) return;
+  state.excelStyledMode = false;
+  updateExcelModeButtons();
+  renderActiveSheet();
+};
+els.btnExcelZoomOut.onclick = () => {
+  state.excelZoom = Math.max(0.4, Number((state.excelZoom - 0.1).toFixed(2)));
+  applyExcelZoom();
+};
+els.btnExcelZoomIn.onclick = () => {
+  state.excelZoom = Math.min(2.5, Number((state.excelZoom + 0.1).toFixed(2)));
+  applyExcelZoom();
+};
+els.btnExcelZoomFit.onclick = () => {
+  state.excelZoom = 1;
+  applyExcelZoom();
+};
+
 let searchDebounce = null;
 els.excelSearch.oninput = (e) => {
   clearTimeout(searchDebounce);
@@ -1462,6 +1610,11 @@ window.addEventListener(
       const step = e.deltaY < 0 ? 0.08 : -0.08;
       state.wordZoom = Math.min(2.5, Math.max(0.4, Number((state.wordZoom + step).toFixed(2))));
       applyWordZoom();
+    } else if (cat === 'excel') {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.08 : -0.08;
+      state.excelZoom = Math.min(2.5, Math.max(0.4, Number((state.excelZoom + step).toFixed(2))));
+      applyExcelZoom();
     } else if (cat === 'ppt') {
       e.preventDefault();
       const step = e.deltaY < 0 ? 0.08 : -0.08;
@@ -1484,6 +1637,10 @@ window.addEventListener('keydown', (e) => {
         state.wordAutoFit = false;
         state.wordZoom = Math.min(2.5, Number((state.wordZoom + 0.1).toFixed(2)));
         applyWordZoom();
+      } else if (cat === 'excel') {
+        e.preventDefault();
+        state.excelZoom = Math.min(2.5, Number((state.excelZoom + 0.1).toFixed(2)));
+        applyExcelZoom();
       } else if (cat === 'ppt') {
         e.preventDefault();
         state.pptZoom = Math.min(2.5, Number((state.pptZoom + 0.1).toFixed(2)));
@@ -1497,6 +1654,10 @@ window.addEventListener('keydown', (e) => {
         state.wordAutoFit = false;
         state.wordZoom = Math.max(0.4, Number((state.wordZoom - 0.1).toFixed(2)));
         applyWordZoom();
+      } else if (cat === 'excel') {
+        e.preventDefault();
+        state.excelZoom = Math.max(0.4, Number((state.excelZoom - 0.1).toFixed(2)));
+        applyExcelZoom();
       } else if (cat === 'ppt') {
         e.preventDefault();
         state.pptZoom = Math.max(0.4, Number((state.pptZoom - 0.1).toFixed(2)));
@@ -1508,6 +1669,10 @@ window.addEventListener('keydown', (e) => {
       if (cat === 'word' && state.wordMode === 'layout') {
         e.preventDefault();
         applyWordFitWidth();
+      } else if (cat === 'excel') {
+        e.preventDefault();
+        state.excelZoom = 1;
+        applyExcelZoom();
       } else if (cat === 'ppt') {
         e.preventDefault();
         state.pptZoom = 1;
