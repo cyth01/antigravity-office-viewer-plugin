@@ -946,8 +946,8 @@ html, body {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14) !important;
   margin-bottom: 14px !important;
   transform-origin: top center;
-  background: #ffffff !important;
-  color: #111111 !important;
+  background: #ffffff;
+  color: #111111;
 }
 
 /* Word reader mode */
@@ -1037,7 +1037,7 @@ html, body {
 .excel-table td.selected-cell {
   outline: 2px solid var(--excel-color);
   outline-offset: -2px;
-  background: rgba(33, 115, 70, 0.08) !important;
+  box-shadow: inset 0 0 0 9999px rgba(33, 115, 70, 0.09);
 }
 
 .excel-grid-wrap {
@@ -1045,6 +1045,10 @@ html, body {
   min-height: 0;
   overflow: auto;
   background: var(--bg-primary);
+}
+
+.excel-grid-wrap.excel-styled-wrap {
+  background: #f3f4f6;
 }
 
 .excel-table {
@@ -1062,6 +1066,48 @@ html, body {
   white-space: pre-wrap;
   word-break: break-word;
   vertical-align: top;
+  box-sizing: border-box;
+}
+
+.excel-table.excel-styled {
+  background: #ffffff;
+  color: #111111;
+  min-width: 0;
+  table-layout: fixed;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.08);
+}
+
+.excel-table.excel-styled td {
+  border: none;
+  box-shadow: inset -1px 0 0 #e6e9ef, inset 0 -1px 0 #e6e9ef;
+  padding: 3px 6px;
+  max-width: none;
+  min-width: 0;
+  line-height: 1.38;
+  vertical-align: middle;
+  overflow-wrap: break-word;
+}
+
+.excel-table.excel-styled.no-gridlines td {
+  box-shadow: none;
+}
+
+.excel-table.excel-styled tbody tr:hover td:not(.row-num) {
+  box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, 0.04), inset -1px 0 0 #e6e9ef, inset 0 -1px 0 #e6e9ef;
+}
+
+.excel-table.excel-styled.no-gridlines tbody tr:hover td:not(.row-num) {
+  box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, 0.04);
+}
+
+.excel-table.excel-styled thead th,
+.excel-table.excel-styled .row-num {
+  background: #f3f4f6;
+  color: #6b7280;
+  border-color: #d1d5db;
+  font-size: 11px;
+  font-family: var(--font-sans);
+  font-weight: 500;
 }
 
 .excel-table thead th {
@@ -1095,7 +1141,7 @@ html, body {
 }
 
 .excel-table tbody tr:hover td:not(.row-num) {
-  background: var(--accent-bg-info);
+  box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, 0.045);
 }
 
 .excel-table td.num-cell {
