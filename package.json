@@ -1,6 +1,6 @@
 {
   "name": "antigravity-office-viewer-plugin",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Official-spec MCP App plugin for Google Antigravity to preview Word, Excel, CSV, and PowerPoint files directly in the side pane.",
   "license": "MIT",
   "author": "cyth01",

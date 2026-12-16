@@ -14,6 +14,14 @@ import {
   renderRichTextToCell,
   applyFontToElement,
 } from './xlsx-styles.js';
+import {
+  preprocessDocxOmml,
+  hydrateOmmlPlaceholders,
+  sanitizeDocxDom,
+  chunkDocxArticles,
+  extractWordOutlineAndStats,
+  mimeForImagePath,
+} from './omml.js';
 
 // Surface any unexpected runtime error visibly instead of a silent blank view
 window.addEventListener('error', (e) => {
@@ -71,9 +79,13 @@ const els = {
   wordControls: $('word-controls'),
   btnWordLayout: $('btn-word-layout'),
   btnWordReader: $('btn-word-reader'),
+  wordOutline: $('word-outline'),
+  wordStats: $('word-stats'),
   btnWordZoomOut: $('btn-word-zoom-out'),
   btnWordZoomFit: $('btn-word-zoom-fit'),
   btnWordZoomIn: $('btn-word-zoom-in'),
+  btnWordFind: $('btn-word-find'),
+  btnWordPrint: $('btn-word-print'),
 
   excelControls: $('excel-controls'),
   btnExcelStyled: $('btn-excel-styled'),
@@ -83,6 +95,15 @@ const els = {
   btnExcelZoomIn: $('btn-excel-zoom-in'),
   excelSearch: $('excel-search'),
   excelStats: $('excel-stats'),
+  btnExcelCopy: $('btn-excel-copy'),
+  btnExcelExport: $('btn-excel-export'),
+
+  findBar: $('find-bar'),
+  findInput: $('find-input'),
+  findCount: $('find-count'),
+  btnFindPrev: $('btn-find-prev'),
+  btnFindNext: $('btn-find-next'),
+  btnFindClose: $('btn-find-close'),
 
   pptControls: $('ppt-controls'),
   btnPptList: $('btn-ppt-list'),
@@ -179,6 +200,7 @@ const state = {
   wordMode: 'layout', // 'layout' | 'reader'
   wordZoom: 1,
   wordAutoFit: true,
+  wordHeadings: [],
 
   // Excel
   workbook: null,
@@ -188,7 +210,13 @@ const state = {
   activeSheet: '',
   excelFilter: '',
   excelRowLimit: 500,
+  excelSortCol: -1,
+  excelSortDir: 0, // 0 | 1 | -1
   selectedCellText: '',
+
+  // Find in page
+  findMatches: [],
+  findIndex: -1,
 
   // PPT
   pptMode: 'list', // 'list' | 'slide'
@@ -849,16 +877,114 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
     setDrawerOpen(false);
     await renderCurrentFile();
   } catch (err) {
+    // Fallback for >10 MiB files or opaque URIs: locate matching file on disk via server
+    try {
+      const loc = await callServer('app_locate_file', { fileName });
+      if (loc?.filePath) {
+        els.pathInput.value = loc.filePath;
+        await openServerFile(loc.filePath);
+        return;
+      }
+    } catch {
+      // ignore locator fallback failure
+    }
     state.lastFileEntrypointUri = '';
     showError(`读取 ${fileName} 失败: ${err.message}`);
   }
 }
 
 // ---------- Renderers ----------
+function closeFindBar() {
+  clearFindHighlights();
+  els.findBar.classList.add('hidden');
+  els.btnWordFind?.classList.remove('active');
+}
+
+function clearFindHighlights() {
+  for (const mark of document.querySelectorAll('mark.ov-find-hit')) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+    parent.normalize();
+  }
+  state.findMatches = [];
+  state.findIndex = -1;
+  if (els.findCount) els.findCount.textContent = '0 / 0';
+}
+
+function runFind(query) {
+  clearFindHighlights();
+  const q = (query || '').trim();
+  if (!q || state.currentFile?.category !== 'word') return;
+  const root = state.wordMode === 'layout' ? els.wordLayoutHost : els.wordReaderHost;
+  if (!root) return;
+
+  const qLower = q.toLowerCase();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      const p = node.parentElement;
+      if (!p || p.closest('style, script, math')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const textNodes = [];
+  let cur;
+  while ((cur = walker.nextNode())) {
+    if (cur.nodeValue.toLowerCase().includes(qLower)) textNodes.push(cur);
+  }
+
+  const hits = [];
+  for (const tn of textNodes) {
+    const val = tn.nodeValue;
+    const lower = val.toLowerCase();
+    const frag = document.createDocumentFragment();
+    let idx = 0;
+    let pos;
+    while ((pos = lower.indexOf(qLower, idx)) !== -1) {
+      if (pos > idx) frag.appendChild(document.createTextNode(val.slice(idx, pos)));
+      const mark = document.createElement('mark');
+      mark.className = 'ov-find-hit';
+      mark.textContent = val.slice(pos, pos + q.length);
+      frag.appendChild(mark);
+      hits.push(mark);
+      idx = pos + q.length;
+      if (hits.length >= 500) break;
+    }
+    if (idx < val.length) frag.appendChild(document.createTextNode(val.slice(idx)));
+    tn.parentNode?.replaceChild(frag, tn);
+    if (hits.length >= 500) break;
+  }
+
+  state.findMatches = hits;
+  if (hits.length > 0) {
+    jumpToFindMatch(0);
+  } else {
+    els.findCount.textContent = '0 / 0';
+  }
+}
+
+function jumpToFindMatch(targetIdx) {
+  const hits = state.findMatches;
+  if (!hits.length) return;
+  if (state.findIndex >= 0 && hits[state.findIndex]) {
+    hits[state.findIndex].classList.remove('current');
+  }
+  const nextIdx = ((targetIdx % hits.length) + hits.length) % hits.length;
+  state.findIndex = nextIdx;
+  const el = hits[nextIdx];
+  el.classList.add('current');
+  const chunk = el.closest('.docx-chunk');
+  if (chunk) chunk.style.contentVisibility = 'visible';
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  els.findCount.textContent = `${nextIdx + 1} / ${hits.length}`;
+}
+
 async function renderCurrentFile() {
   const file = state.currentFile;
   if (!file) return;
 
+  closeFindBar();
   cleanupPpt();
   hideAllViews();
   updateHeaderForFile(file);
@@ -877,19 +1003,43 @@ async function renderCurrentFile() {
   }
 }
 
-// 1. Word Renderer (docx-preview + mammoth)
+function populateWordOutline(headings) {
+  state.wordHeadings = headings || [];
+  els.wordOutline.innerHTML = '';
+  if (!state.wordHeadings.length) {
+    els.wordOutline.classList.add('hidden');
+    return;
+  }
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = `大纲 (${state.wordHeadings.length})`;
+  els.wordOutline.appendChild(placeholder);
+  for (const h of state.wordHeadings) {
+    const opt = document.createElement('option');
+    opt.value = h.id;
+    const indent = h.level > 1 ? '\u00A0\u00A0'.repeat(Math.min(h.level - 1, 3)) : '';
+    opt.textContent = `${indent}${h.text}`;
+    els.wordOutline.appendChild(opt);
+  }
+  els.wordOutline.classList.remove('hidden');
+}
+
+// 1. Word Renderer (docx-preview + OMML MathML + mammoth)
 async function renderWord(file) {
   els.wordControls.classList.remove('hidden');
   els.wordView.classList.remove('hidden');
   els.btnWordLayout.classList.toggle('active', state.wordMode === 'layout');
   els.btnWordReader.classList.toggle('active', state.wordMode === 'reader');
+  els.wordStats.classList.add('hidden');
+  els.wordOutline.classList.add('hidden');
 
   if (state.wordMode === 'layout') {
     els.wordLayoutHost.classList.remove('hidden');
     els.wordReaderHost.classList.add('hidden');
     els.wordLayoutHost.innerHTML = '';
 
-    await docxPreview.renderAsync(file.buffer.slice(0), els.wordLayoutHost, null, {
+    const prep = await preprocessDocxOmml(file.buffer.slice(0), document);
+    const renderOpts = {
       className: 'docx',
       inWrapper: true,
       ignoreWidth: false,
@@ -903,7 +1053,44 @@ async function renderWord(file) {
       renderEndnotes: true,
       renderAltChunks: true,
       experimental: true,
-    });
+    };
+
+    const wordDoc = await docxPreview.parseAsync(prep.patchedData, renderOpts);
+    const imageCache = new Map();
+    const loadTypedImageUrl = async (part, id) => {
+      if (!part || !id) return null;
+      try {
+        const resolvedPath = wordDoc.getPathById(part, id);
+        if (!resolvedPath) return null;
+        if (imageCache.has(resolvedPath)) return imageCache.get(resolvedPath);
+        const b64 = await wordDoc._package.load(resolvedPath, 'base64');
+        if (!b64) return null;
+        const url = `data:${mimeForImagePath(resolvedPath)};base64,${b64}`;
+        imageCache.set(resolvedPath, url);
+        return url;
+      } catch {
+        return null;
+      }
+    };
+    wordDoc.loadDocumentImage = (id, part) => loadTypedImageUrl(part ?? wordDoc.documentPart, id);
+    wordDoc.loadNumberingImage = (id) => loadTypedImageUrl(wordDoc.numberingPart, id);
+
+    await docxPreview.renderDocument(wordDoc, els.wordLayoutHost, els.wordLayoutHost, renderOpts);
+    hydrateOmmlPlaceholders(els.wordLayoutHost, document, prep.mathMap, prep.nonce);
+    sanitizeDocxDom(els.wordLayoutHost);
+    for (const img of els.wordLayoutHost.querySelectorAll('img')) {
+      img.decoding = 'async';
+      img.style.maxWidth = '100%';
+      if (!img.style.height || img.style.height === 'auto') img.style.height = 'auto';
+    }
+    chunkDocxArticles(els.wordLayoutHost, document);
+
+    const { headings, pages, wordsApprox } = extractWordOutlineAndStats(els.wordLayoutHost);
+    populateWordOutline(headings);
+    const mathNote = prep.totalOmathCount > 0 ? ` · ${prep.totalOmathCount} 公式` : '';
+    els.wordStats.textContent = `${pages} 页 · ${wordsApprox.toLocaleString()} 字${mathNote}`;
+    els.wordStats.classList.remove('hidden');
+
     if (state.wordAutoFit) {
       applyWordFitWidth();
     } else {
@@ -917,6 +1104,11 @@ async function renderWord(file) {
     const result = await mammoth.convertToHtml({ arrayBuffer: file.buffer.slice(0) });
     els.wordReaderHost.innerHTML =
       result.value || '<p style="color:var(--text-tertiary)">文档内容为空</p>';
+    sanitizeDocxDom(els.wordReaderHost);
+    const { headings, wordsApprox } = extractWordOutlineAndStats(els.wordReaderHost);
+    populateWordOutline(headings);
+    els.wordStats.textContent = `${wordsApprox.toLocaleString()} 字`;
+    els.wordStats.classList.remove('hidden');
   }
 }
 
@@ -956,6 +1148,8 @@ async function renderExcel(file) {
   els.excelSearch.value = '';
   state.excelFilter = '';
   state.excelRowLimit = 500;
+  state.excelSortCol = -1;
+  state.excelSortDir = 0;
   state.selectedCellText = '';
   state.excelZoom = 1;
 
@@ -1005,6 +1199,8 @@ function renderExcelTabs() {
     btn.onclick = () => {
       state.activeSheet = name;
       state.excelRowLimit = 500;
+      state.excelSortCol = -1;
+      state.excelSortDir = 0;
       renderExcelTabs();
       renderActiveSheet();
     };
@@ -1045,6 +1241,7 @@ function renderActiveSheet() {
   const totalRows = range.e.r - range.s.r + 1;
   const totalCols = Math.min(range.e.c - range.s.c + 1, 100);
   const filter = state.excelFilter.trim().toLowerCase();
+  const isSorted = state.excelSortCol >= 0 && state.excelSortDir !== 0;
 
   // Build visible column list (respecting hidden columns in styled mode)
   const visibleCols = [];
@@ -1054,10 +1251,10 @@ function renderActiveSheet() {
     visibleCols.push(c);
   }
 
-  // Build merge lookup
+  // Build merge lookup (disabled while filtering or sorting so rows remain clean)
   const mergeMap = new Map();
   const skipSet = new Set();
-  if (!filter && Array.isArray(sheet['!merges'])) {
+  if (!filter && !isSorted && Array.isArray(sheet['!merges'])) {
     for (const m of sheet['!merges']) {
       const key = `${m.s.r},${m.s.c}`;
       mergeMap.set(key, {
@@ -1110,20 +1307,70 @@ function renderActiveSheet() {
 
   for (const c of visibleCols) {
     const th = document.createElement('th');
-    th.textContent = colIndexToLetter(c);
+    th.className = 'sortable-th';
+    const arrow =
+      state.excelSortCol === c
+        ? state.excelSortDir === 1
+          ? ' ▲'
+          : state.excelSortDir === -1
+            ? ' ▼'
+            : ''
+        : '';
+    th.textContent = colIndexToLetter(c) + arrow;
+    th.title = '点击按此列排序 (升序 / 降序 / 还原)';
+    th.onclick = () => {
+      if (state.excelSortCol !== c) {
+        state.excelSortCol = c;
+        state.excelSortDir = 1;
+      } else if (state.excelSortDir === 1) {
+        state.excelSortDir = -1;
+      } else {
+        state.excelSortCol = -1;
+        state.excelSortDir = 0;
+      }
+      renderActiveSheet();
+    };
     headTr.appendChild(th);
   }
   thead.appendChild(headTr);
   table.appendChild(thead);
 
-  const tbody = document.createElement('tbody');
-  let renderedCount = 0;
-  let matchedCount = 0;
-
+  // Build row order (pin row 0 as header when sorting body rows)
+  let rowIndices = [];
   for (let rOffset = 0; rOffset < totalRows; rOffset++) {
     const r = range.s.r + rOffset;
     const rowInfo = useStyled ? sheetStyle.rows.get(r) : null;
     if (useStyled && rowInfo?.hidden && !filter) continue;
+    rowIndices.push(r);
+  }
+
+  if (isSorted && rowIndices.length > 1) {
+    const headerRow = rowIndices[0];
+    const bodyRows = rowIndices.slice(1);
+    const sortC = state.excelSortCol;
+    const dir = state.excelSortDir;
+    bodyRows.sort((ra, rb) => {
+      const ca = sheet[XLSX.utils.encode_cell({ r: ra, c: sortC })];
+      const cb = sheet[XLSX.utils.encode_cell({ r: rb, c: sortC })];
+      const va = ca ? (ca.t === 'n' ? ca.v : XLSX.utils.format_cell(ca)) : '';
+      const vb = cb ? (cb.t === 'n' ? cb.v : XLSX.utils.format_cell(cb)) : '';
+      if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+      const na = Number(va);
+      const nb = Number(vb);
+      if (va !== '' && vb !== '' && Number.isFinite(na) && Number.isFinite(nb)) {
+        return (na - nb) * dir;
+      }
+      return String(va).localeCompare(String(vb), 'zh-CN') * dir;
+    });
+    rowIndices = [headerRow, ...bodyRows];
+  }
+
+  const tbody = document.createElement('tbody');
+  let renderedCount = 0;
+  let matchedCount = 0;
+
+  for (const r of rowIndices) {
+    const rowInfo = useStyled ? sheetStyle.rows.get(r) : null;
 
     if (filter) {
       let hit = false;
@@ -1471,16 +1718,15 @@ els.btnCloseAll.onclick = () => closeAllSiblingTabs();
 
 els.btnAttachAi.onclick = async () => {
   if (!state.currentFile?.filePath || !state.canUpdateContext) return;
+  const selectedText = (window.getSelection()?.toString() || '').trim().slice(0, 1500);
+  const contextText = selectedText
+    ? `用户正在 Office Viewer 侧边栏查看文件 ${state.currentFile.filePath}，并引用了以下选中片段：\n> ${selectedText.replace(/\n+/g, '\n> ')}`
+    : `用户正在 Office Viewer 侧边栏查看文件: ${state.currentFile.filePath}`;
   try {
     await app.updateModelContext({
-      content: [
-        {
-          type: 'text',
-          text: `用户正在 Office Viewer 侧边栏查看文件: ${state.currentFile.filePath}`,
-        },
-      ],
+      content: [{ type: 'text', text: contextText }],
     });
-    showToast('已将当前文件路径附加到下一条对话');
+    showToast(selectedText ? '已将文件与选中摘录附加到下一条对话' : '已将当前文件路径附加到下一条对话');
   } catch (err) {
     showToast(`附加失败: ${err.message}`);
   }
@@ -1491,6 +1737,69 @@ els.btnErrorDismiss.onclick = () => {
   if (!state.currentFile) {
     els.emptyState.classList.remove('hidden');
   }
+};
+
+// Word controls
+els.wordOutline.onchange = (e) => {
+  const id = e.target.value;
+  if (!id) return;
+  const hit = state.wordHeadings.find((h) => h.id === id);
+  if (hit?.element) {
+    const chunk = hit.element.closest('.docx-chunk');
+    if (chunk) chunk.style.contentVisibility = 'visible';
+    hit.element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  e.target.selectedIndex = 0;
+};
+els.btnWordFind.onclick = () => {
+  if (els.findBar.classList.contains('hidden')) {
+    els.findBar.classList.remove('hidden');
+    els.btnWordFind.classList.add('active');
+    els.findInput.focus();
+    els.findInput.select();
+  } else {
+    closeFindBar();
+  }
+};
+els.btnWordPrint.onclick = () => window.print();
+els.findInput.oninput = () => runFind(els.findInput.value);
+els.findInput.onkeydown = (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    jumpToFindMatch(state.findIndex + (e.shiftKey ? -1 : 1));
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeFindBar();
+  }
+};
+els.btnFindPrev.onclick = () => jumpToFindMatch(state.findIndex - 1);
+els.btnFindNext.onclick = () => jumpToFindMatch(state.findIndex + 1);
+els.btnFindClose.onclick = () => closeFindBar();
+
+els.btnExcelCopy.onclick = async () => {
+  const sheet = state.workbook?.Sheets?.[state.activeSheet];
+  if (!sheet) return;
+  try {
+    const tsv = XLSX.utils.sheet_to_csv(sheet, { FS: '\t', blankrows: false });
+    await navigator.clipboard.writeText(tsv);
+    showToast(`已复制「${state.activeSheet}」表格内容`);
+  } catch {
+    showToast('复制失败');
+  }
+};
+els.btnExcelExport.onclick = () => {
+  const sheet = state.workbook?.Sheets?.[state.activeSheet];
+  if (!sheet) return;
+  const csv = '\uFEFF' + XLSX.utils.sheet_to_csv(sheet);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const baseName = (state.currentFile?.fileName || 'sheet').replace(/\.[^.]+$/, '');
+  a.href = url;
+  a.download = `${baseName}_${state.activeSheet}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`已导出 ${a.download}`);
 };
 
 // Word controls
@@ -1627,6 +1936,18 @@ window.addEventListener(
 
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+  // Ctrl/Cmd + F in-document search (Word)
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    if (state.currentFile?.category === 'word') {
+      e.preventDefault();
+      els.findBar.classList.remove('hidden');
+      els.btnWordFind.classList.add('active');
+      els.findInput.focus();
+      els.findInput.select();
+    }
+    return;
+  }
 
   // Ctrl/Cmd + (+/-/0) zoom shortcuts
   if (e.ctrlKey || e.metaKey) {
@@ -1899,10 +2220,29 @@ window.addEventListener('resize', () => {
 });
 
 // ---------- MCP Apps Host Integration ----------
+let lastAppliedTheme = null;
+const lastAppliedVars = new Map();
 function applyHostTheme(ctx) {
   if (!ctx) return;
-  if (ctx.theme) applyDocumentTheme(ctx.theme);
-  if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  if (ctx.theme && ctx.theme !== lastAppliedTheme) {
+    lastAppliedTheme = ctx.theme;
+    applyDocumentTheme(ctx.theme);
+  }
+  const vars = ctx.styles?.variables;
+  if (vars && typeof vars === 'object') {
+    const changed = {};
+    let hasChange = false;
+    for (const [k, v] of Object.entries(vars)) {
+      if (v === undefined || v === null) continue;
+      const sv = String(v);
+      if (lastAppliedVars.get(k) !== sv) {
+        lastAppliedVars.set(k, sv);
+        changed[k] = v;
+        hasChange = true;
+      }
+    }
+    if (hasChange) applyHostStyleVariables(changed);
+  }
 }
 
 // Register handlers BEFORE connect()

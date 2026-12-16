@@ -1281,6 +1281,111 @@ html, body {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
 }
 
+/* Word MathML & Chunking & Find Bar & Print */
+.outline-select {
+  height: 24px;
+  max-width: 150px;
+  padding: 0 6px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  outline: none;
+}
+
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-primary);
+  flex-shrink: 0;
+}
+.find-input {
+  height: 26px;
+  width: 220px;
+  max-width: 52%;
+  padding: 0 8px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.find-input:focus {
+  border-color: var(--accent-info);
+}
+.find-count {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  min-width: 46px;
+}
+mark.ov-find-hit {
+  background: #fef08a;
+  color: #111827;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+mark.ov-find-hit.current {
+  background: #f97316;
+  color: #ffffff;
+}
+
+.omml-inline-math {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 0.08em;
+}
+.omml-block-math {
+  display: block;
+  margin: 0.45em 0;
+  overflow-x: auto;
+}
+.omml-para-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+}
+.docx-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 720px;
+}
+
+.excel-table thead th.sortable-th {
+  cursor: pointer;
+  user-select: none;
+}
+.excel-table thead th.sortable-th:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+@media print {
+  .toolbar, .sibling-bar, .foreign-notice, .find-bar, .drawer, .toast, .drag-overlay {
+    display: none !important;
+  }
+  html, body, .app-shell, .workspace, .stage, .viewer-panel, .word-layout-host {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+  .docx-chunk {
+    content-visibility: visible !important;
+  }
+  .word-layout-host section.docx {
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    zoom: 1 !important;
+  }
+}
+
 /* Toast */
 .toast {
   position: fixed;

@@ -1753,7 +1753,60 @@ server.registerTool(
   }
 );
 
-// 10. App-only tool: remove recent
+// 10. App-only tool: locate a local file by filename when host resource proxy hits 10 MiB cap
+registerAppTool(
+  server,
+  'app_locate_file',
+  {
+    title: 'Locate Local Office File',
+    description: 'Searches conversation documents, recent files, and common/project directories for an Office file matching fileName.',
+    inputSchema: z.object({
+      fileName: z.string(),
+    }),
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ fileName }) => {
+    const target = path.basename(fileName || '').toLowerCase();
+    if (!target) return { content: [{ type: 'text', text: 'not found' }], structuredContent: { filePath: '' } };
+
+    // 1. Check recent files
+    const recent = await readRecent();
+    for (const item of recent) {
+      if (item.fileName?.toLowerCase() === target && fs.existsSync(item.filePath)) {
+        return { content: [{ type: 'text', text: item.filePath }], structuredContent: { filePath: item.filePath } };
+      }
+    }
+
+    // 2. Check recent conversations' docs & project roots
+    const convs = await getConversationList();
+    for (const c of convs.slice(0, 6)) {
+      const ctx = await getConversationContext(c.id);
+      for (const d of ctx.docs) {
+        if (d.fileName?.toLowerCase() === target && fs.existsSync(d.filePath)) {
+          return { content: [{ type: 'text', text: d.filePath }], structuredContent: { filePath: d.filePath } };
+        }
+      }
+      if (ctx.projectRoot && fs.existsSync(ctx.projectRoot)) {
+        const direct = path.join(ctx.projectRoot, fileName);
+        if (fs.existsSync(direct)) {
+          return { content: [{ type: 'text', text: direct }], structuredContent: { filePath: direct } };
+        }
+      }
+    }
+
+    // 3. Check quick dirs (Desktop / Documents / Downloads) shallowly
+    for (const qd of getQuickDirs().slice(0, 4)) {
+      const direct = path.join(qd.path, fileName);
+      if (fs.existsSync(direct)) {
+        return { content: [{ type: 'text', text: direct }], structuredContent: { filePath: direct } };
+      }
+    }
+
+    return { content: [{ type: 'text', text: 'not found' }], structuredContent: { filePath: '' } };
+  }
+);
+
+// 11. App-only tool: remove recent
 registerAppTool(
   server,
   'app_remove_recent',

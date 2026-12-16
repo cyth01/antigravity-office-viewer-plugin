@@ -28,24 +28,26 @@
 ## Highlights
 
 - **Native Click-to-Preview (`type: "file"` Entrypoint)**  
-  Left-click any `.docx`, `.doc`, `.xlsx`, `.xls`, `.xlsm`, `.csv`, `.tsv`, `.ods`, `.pptx`, or `.ppt` link in chat or the project file tree to preview it directly in Antigravity's side pane — just like `.md`, `.png`, and `.pdf`.
+  Left-click any `.docx`, `.doc`, `.xlsx`, `.xls`, `.xlsm`, `.csv`, `.tsv`, `.ods`, `.pptx`, or `.ppt` link in chat or the project file tree to preview it directly in Antigravity's side pane — with automatic **>10 MiB local file locator fallback** when a file exceeds Antigravity's resource proxy limit.
+- **Word Academic & Document Ergonomics**
+  - **Native OMML-to-MathML Equation Engine (`src/omml.js`)**: Renders Microsoft Word equations (`m:oMath` / `m:oMathPara` — fractions, roots, integrals, matrices, accents, sub/superscripts) into native Chromium MathML completely offline.
+  - **Dual Reading Modes**: **Original Layout** (`docx-preview` with MIME-typed CSP-safe image loading & `content-visibility: auto` chunking) and **Clean Reader** (`mammoth` with light/dark theme sync).
+  - **Heading Outline, Stats, `Ctrl+F` Find & Print**: Jump to any heading (including Chinese chapter patterns), view page/word/equation counts, search & highlight matches (`Enter` / `Shift+Enter`), and print/export clean PDFs (`@media print`).
+- **Excel Native OOXML Style Fidelity (`src/xlsx-styles.js`) & Data Tools**
+  - Toggle between **Original Style** (fills, theme colors + tints, rich-text runs, borders, merged perimeter frames, alignments, column widths, row heights, hidden rows/cols) and **Plain Mode**.
+  - **Click-to-Sort Columns**, **Formula & Cell Inspector Bar** with 1-click copy, live row filter, **Copy Sheet (TSV)**, and **Export CSV**.
+- **PowerPoint Native Aspect Ratio & Speaker Notes**
+  - Reads exact slide dimensions from `presentation.xml` (`16:9`, `4:3`, `A4`, custom sizes), supports **Continuous Scroll** & **Single-Slide** modes, zoom controls, and collapsible **Speaker Notes**.
 - **Built for Iterative AI Document Workflows**
-  - **Auto-Preview Global Rule (`rules/AGENTS.md`)**: Whenever an agent creates or edits an Office document, it automatically pushes the newest version to the side pane.
-  - **Sibling Version Quick-Switch Bar**: Rapidly compare multiple versions in the same directory with per-tab close (`×`), **Close Others**, **Close All**, and **Restore**.
-  - **Live Auto-Follow**: Automatically refreshes modified documents or switches to newly generated versions in the same folder.
-  - **Conversation Document Scoping**: Aggregates Office files per conversation newest-first (`[Project] ProjectName - SubConversation` / `[Conversation] Title`), defaults the drawer directory to the active conversation, collapses **Recent** by default, and protects against background conversations overwriting your current view.
-- **Smooth Reading & Productivity Controls**
-  - **`Ctrl + Wheel` Smooth Zoom** (`40%–250%`), `Ctrl + +` / `Ctrl + -`, and `Ctrl + 0` fit-to-width across Word and PowerPoint.
-  - **One-Click External Open (`↗`) & File Manager Reveal (`🔍`)**: Launch the document in WPS / Microsoft Office or highlight it directly in Windows Explorer / macOS Finder.
-  - **Built-in `read_office_text` MCP Tool**: Agents can directly extract Word text, Excel sheets, and PowerPoint slide text + speaker notes without writing throwaway scripts.
+  - **Auto-Preview Global Rule (`rules/AGENTS.md`)**, **Sibling Version Quick-Switch Bar** (with per-tab close, Close Others, Close All, Restore), **Live Auto-Follow**, **Conversation Document Scoping** (`[Project] ProjectName - SubConversation`), **Cross-Conversation Guard**, **Cite-to-Chat** (attaches file path + selected text excerpt), **External Open (`↗`)**, **File Manager Reveal (`🔍`)**, and **`read_office_text`** MCP tool.
 
 ## Supported Formats
 
 | Category | Extensions | Rendering & Interactive Features |
 | :--- | :--- | :--- |
-| **Word** | `.docx`, `.doc` | **Original Layout** (`docx-preview` pagination, tables, images) & **Clean Reader** (`mammoth`, light/dark theme sync), `Ctrl + Wheel` zoom, auto-fit width |
-| **Excel / Tables** | `.xlsx`, `.xls`, `.xlsm`, `.csv`, `.tsv`, `.ods` | Multi-sheet tabs, sticky row/column headers, merged cells, clickable **Formula & Cell Inspector Bar** with 1-click copy, live row filter, progressive loading for large sheets, auto UTF-8 / GB18030 CSV decoding |
-| **PowerPoint** | `.pptx`, `.ppt` | **Continuous Scroll** (PDF-like fast browsing) & **Single-Slide** (`←` / `→` keyboard navigation), responsive resize, zoom controls, collapsible **Speaker Notes** panel |
+| **Word** | `.docx`, `.doc` | Original Layout + Clean Reader, OMML→MathML equations, Heading Outline, `Ctrl+F` search, word/page stats, Print/PDF export, `Ctrl+Wheel` zoom |
+| **Excel / Tables** | `.xlsx`, `.xls`, `.xlsm`, `.csv`, `.tsv`, `.ods` | Native OOXML Style / Plain mode toggle, multi-sheet tabs, column header sorting, formula inspector bar, row filter, Copy TSV / Export CSV, UTF-8 & GB18030 CSV auto-decode |
+| **PowerPoint** | `.pptx`, `.ppt` | Exact aspect ratio from `presentation.xml`, Continuous Scroll & Single-Slide (`←` / `→`), zoom controls, collapsible Speaker Notes |
 | **Legacy Binary** | `.doc`, `.ppt` | Silent local conversion & disk caching via WPS Office / Microsoft Office COM (Windows) or LibreOffice (`soffice`) |
 
 ## Requirements
@@ -83,25 +85,14 @@ To uninstall:
 ./uninstall.sh
 ```
 
-### Manual Installation
-
-1. Copy the repository into `~/.gemini/config/plugins/office-viewer/`.
-2. Install dependencies and build the single-file MCP App UI (`dist/app.html`):
-   ```bash
-   cd ~/.gemini/config/plugins/office-viewer
-   npm install --no-audit --no-fund
-   npm run build
-   ```
-3. Antigravity automatically discovers plugins in `~/.gemini/config/plugins/`. Manage, toggle, or inspect it anytime under **Customizations → Office Viewer**.
-
 ## Shortcuts & Controls
 
 | Shortcut / Action | Behavior |
 | :--- | :--- |
 | **Left-click Office link** | Opens directly in native Antigravity file tab (`view_office_file`) |
-| **`Ctrl + Mouse Wheel`** | Smooth zoom (`40%–250%`) on Word & PowerPoint |
-| **`Ctrl + +` / `Ctrl + -`** | Zoom in / out |
-| **`Ctrl + 0`** | Reset to fit side-pane width |
+| **`Ctrl + F`** | Open in-document search & highlight (Word) |
+| **`Ctrl + Mouse Wheel`** | Smooth zoom (`40%–250%`) on Word, Excel & PowerPoint |
+| **`Ctrl + +` / `Ctrl + -` / `Ctrl + 0`** | Zoom in / out / reset |
 | **`←` / `→` / `PgUp` / `PgDn`** | Previous / Next slide in PowerPoint Single-Slide mode |
 | **`Ctrl + V`** | Paste a local Office file path anywhere in the viewer to open immediately |
 | **Drag & Drop** | Drop Office files from Windows Explorer / Finder directly onto the viewer |
@@ -124,7 +115,7 @@ antigravity-office-viewer-plugin/
 ├── rules/AGENTS.md              # Global auto-preview workflow rule
 ├── skills/office-viewer/        # Agent skill instructions
 ├── server/index.mjs             # MCP server (file entrypoint, aux_pane viewer, read_office_text, converter, conversation scanner)
-├── src/                         # MCP App UI source (app.js, styles.css, template.html)
+├── src/                         # MCP App UI source (app.js, omml.js, xlsx-styles.js, styles.css, template.html)
 ├── scripts/build-ui.mjs         # esbuild single-file offline HTML bundler (~2.7 MiB)
 ├── install.ps1 / install.sh     # One-click installers
 ├── uninstall.ps1 / uninstall.sh # One-click uninstallers
